@@ -27,9 +27,13 @@ namespace Ohman {
         public int TdpOffset = 0;
         public GpuLevel Gpu = GpuLevel.Boost;
         public bool GpuAuto = true;                 // follow the mode: Eco->Base, Balanced->Boost, Performance->Max (what OGH does)
+        public int CurveSource = 2;                 // linked curve input: 0 CPU, 1 GPU, 2 the hotter chip (OGH's fan source)
         public void Apply(string k, string v) {
             int n;
             bool b;
+            if (k == "CurveSource" && Settings.TryInt(v, out n)) {
+                CurveSource = Settings.Bound(n, 0, 2);
+            }
             switch (k) {
                 case "Fan": if (Settings.TryInt(v, out n)) Fan = (FanMode)Math.Max(0, Math.Min(3, n)); break;
                 case "Curve": { var lv = ParseCurve(v); if (lv != null) CurveLevels = lv; break; }
@@ -52,11 +56,11 @@ namespace Ohman {
             return lv;
         }
         static string JoinCurve(int[] lv) { return string.Join(",", Array.ConvertAll(lv, delegate(int x) { return x.ToString(); })); }
-        public void Write(StringBuilder sb, string prefix) {
+        public void Write(StringBuilder sb, string prefix, int tdpOffset) {
             sb.AppendLine(prefix + "Fan=" + (int)Fan);
             sb.AppendLine(prefix + "Fan1=" + Fan1);
             sb.AppendLine(prefix + "Fan2=" + Fan2);
-            sb.AppendLine(prefix + "TdpOffset=" + TdpOffset);
+            sb.AppendLine(prefix + "TdpOffset=" + tdpOffset);
             sb.AppendLine(prefix + "Gpu=" + (int)Gpu);
             sb.AppendLine(prefix + "GpuAuto=" + GpuAuto);
             if (CurveLevels != null) sb.AppendLine(prefix + "Curve=" + JoinCurve(CurveLevels));
@@ -64,6 +68,7 @@ namespace Ohman {
             sb.AppendLine(prefix + "CurveLink=" + CurveLinked);
             sb.AppendLine(prefix + "CurveFloor=" + CurveFloor);
             sb.AppendLine(prefix + "CurveRamp=" + CurveRamp);
+            sb.AppendLine(prefix + "CurveSource=" + CurveSource);
         }
     }
 
@@ -134,9 +139,26 @@ namespace Ohman {
         public string DriverNudgeDismissed = "";    // the Ohman version whose Home-page nudge was closed
         public bool NoPersist;                      // set when --set overrides are in effect: never write them back to the file
         public int SavedModeOverride = -1;          // while battery forces Eco, the file keeps the user's own mode
+        public int SavedUnleash = -1, SavedPerfOffset = -1;   // while a game profile runs, the file keeps the owner's unleash (1/0) and Performance gain
         public int BenchWarm = 0, BenchMeasure = 1; // benchmark: warm up auto / 2:00 / skip, measure 0:30 / 1:00 / 3:00
         public int ShareLayout = 0;                 // share card: 0 Summary, 1 Graphs, 2 Square
         public bool BenchPill = true;               // the small overlay over the game during a run
+        // OGH tuning page (8D3F). Unleash is a flag on Performance; 0 (LoadLine and SystemFanPct -1) = leave the firmware's own.
+        public bool PerfUnleash;
+        public int CpuPl1 = OghLimits.UnleashPl1, CpuPl2 = OghLimits.UnleashPl2, CpuPl4 = OghLimits.UnleashPl4;
+        public int CpuIccMax, SurfaceTempC, BatteryMinPct, LoadLine = -1;
+        public string CpuRatioP = "", CpuRatioE = "";
+        public int CpuVoltOffsetMv, GpuCoreOffsetMhz, GpuMemOffsetMhz;
+        public int SystemFanPct = -1;
+        // Tuning extras, all off by default: "", -1 and 0 leave Windows and the firmware alone.
+        public string GameMode = "";                // mode while a game runs (eco, balanced, performance, unleash); "" = no game mode
+        public int GameCurveSource = -1;            // fan curve source while a game runs: 0 cpu, 1 gpu, 2 max; -1 = the mode's own
+        public int GamePl1, GamePl2;                // PL1/PL2 W while a game runs (8D3F); 0 = leave
+        public string GameExtra = "";               // games besides CapFrameX's list: a.exe;b.exe
+        public int BatteryHz, AcHz;                 // refresh rate on battery / on AC; 0 = leave
+        public int CurveHysteresisC;                // the curve steps down only this many C below where it last stepped up; 0 = off
+        public int BoostPerf = -1, BoostBalanced = -1, BoostEco = -1;   // processor boost mode per mode (Engine.BoostWords); -1 = leave
+        public int CpuTccOffset = -1;               // CPU temperature target, C below TjMax (0x1A2); -1 = leave
         public readonly Dictionary<string, string> GameSettings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // per game (exe name, lower case): the settings line the owner typed
 
         static readonly string File_ = AppPaths.StateFile;
@@ -256,6 +278,8 @@ namespace Ohman {
                         case "ShareLayout": if (TryInt(v, out n)) s.ShareLayout = Math.Max(0, Math.Min(2, n)); break;
                         case "BenchPill": if (bool.TryParse(v, out b)) s.BenchPill = b; break;
                     }
+                    ApplyTuning(k, v);
+                    ApplyExtras(k, v);
                 }
             } catch (Exception ex) { Log.Write("settings apply " + k + ": " + ex.Message); }
         }
@@ -263,6 +287,134 @@ namespace Ohman {
         internal static bool TryInt(string v, out int n) {
             if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return int.TryParse(v.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out n);
             return int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out n);
+        }
+
+        internal static int Bound(
+            int n,
+            int lo,
+            int hi
+        ) {
+            return Math.Max(lo, Math.Min(hi, n));
+        }
+
+        /// <summary>The OGH tuning keys, each held to OGH's own slider bounds.</summary>
+        void ApplyTuning(
+            string k,
+            string v
+        ) {
+            int n;
+            bool b;
+
+            // 1. the flag and the ratio lists
+            if (k == "PerfUnleash" && bool.TryParse(v, out b)) {
+                PerfUnleash = b;
+                return;
+            }
+            string ratios = v.Length > 64 ? v.Substring(0, 64) : v;
+            if (k == "CpuRatioP") {
+                CpuRatioP = ratios;
+                return;
+            }
+            if (k == "CpuRatioE") {
+                CpuRatioE = ratios;
+                return;
+            }
+            if (!TryInt(v, out n)) {
+                return;
+            }
+
+            // 2. numbers: 0 (-1) switches the optional ones off
+            if (k == "CpuPl1") {
+                CpuPl1 = Bound(n, OghLimits.Pl1Min, OghLimits.Pl1Max);
+            }
+            else if (k == "CpuPl2") {
+                CpuPl2 = Bound(n, OghLimits.Pl2Min, OghLimits.Pl2Max);
+            }
+            else if (k == "CpuPl4") {
+                CpuPl4 = Bound(n, OghLimits.Pl4Min, OghLimits.Pl4Max);
+            }
+            else if (k == "CpuIccMax") {
+                CpuIccMax = n <= 0 ? 0 : Bound(n, OghLimits.IccMin, OghLimits.IccMax);
+            }
+            else if (k == "SurfaceTempC") {
+                SurfaceTempC = n <= 0 ? 0 : Bound(n, OghLimits.SurfaceMin, OghLimits.SurfaceMax);
+            }
+            else if (k == "BatteryMinPct") {
+                BatteryMinPct = n <= 0 ? 0 : Bound(n, OghLimits.BatteryMin, OghLimits.BatteryMax);
+            }
+            else if (k == "LoadLine") {
+                LoadLine = n <= 0 ? -1 : Bound(n, OghLimits.LoadLineMin, OghLimits.LoadLineMax);
+            }
+            else if (k == "SystemFanPct") {
+                SystemFanPct = n < 0 ? -1 : Bound(n, 0, 100);
+            }
+            else if (k == "CpuVoltOffsetMv") {
+                CpuVoltOffsetMv = Bound(n, OghLimits.VoltMinMv, OghLimits.VoltMaxMv);
+            }
+            else if (k == "GpuCoreOffsetMhz") {
+                GpuCoreOffsetMhz = Bound(n, 0, OghLimits.GpuCoreMax);
+            }
+            else if (k == "GpuMemOffsetMhz") {
+                GpuMemOffsetMhz = Bound(n, 0, OghLimits.GpuMemMax);
+            }
+        }
+
+        /// <summary>The tuning extras; a word or number out of bounds reads as leave.</summary>
+        void ApplyExtras(
+            string k,
+            string v
+        ) {
+            string lower = v.Trim().ToLowerInvariant();
+            int n;
+
+            // 1. words and lists
+            if (k == "GameMode") {
+                GameMode = Array.IndexOf(Engine.ModeKeys, lower) >= 0 ? lower : "";
+                return;
+            }
+            if (k == "GameCurve") {
+                GameCurveSource = Array.IndexOf(Engine.SourceKeys, lower);
+                return;
+            }
+            if (k == "GameExtra") {
+                GameExtra = v.Length > 400 ? "" : v.Trim();
+                return;
+            }
+            if (k == "BoostPerf") {
+                BoostPerf = Array.IndexOf(Engine.BoostWords, lower);
+                return;
+            }
+            if (k == "BoostBalanced") {
+                BoostBalanced = Array.IndexOf(Engine.BoostWords, lower);
+                return;
+            }
+            if (k == "BoostEco") {
+                BoostEco = Array.IndexOf(Engine.BoostWords, lower);
+                return;
+            }
+            if (!TryInt(lower, out n)) {
+                return;
+            }
+
+            // 2. numbers
+            if (k == "GamePl1") {
+                GamePl1 = n <= 0 ? 0 : Bound(n, OghLimits.Pl1Min, OghLimits.Pl1Max);
+            }
+            else if (k == "GamePl2") {
+                GamePl2 = n <= 0 ? 0 : Bound(n, OghLimits.Pl2Min, OghLimits.Pl2Max);
+            }
+            else if (k == "BatteryHz") {
+                BatteryHz = n <= 0 ? 0 : Bound(n, 40, 500);
+            }
+            else if (k == "AcHz") {
+                AcHz = n <= 0 ? 0 : Bound(n, 40, 500);
+            }
+            else if (k == "CurveHysteresisC") {
+                CurveHysteresisC = Bound(n, 0, 8);
+            }
+            else if (k == "CpuTccOffset") {
+                CpuTccOffset = n < 0 ? -1 : Bound(n, 0, 20);
+            }
         }
 
         static readonly object saveSync = new object();
@@ -300,7 +452,7 @@ namespace Ohman {
                 sb.AppendLine("ModeIndex=" + (SavedModeOverride >= 0 ? SavedModeOverride : ModeIndex));
                 sb.AppendLine("EcoCool=" + EcoCool);
                 sb.AppendLine("# per-mode profiles: M0 = Eco, M1 = Balanced, M2 = Performance");
-                for (int i = 0; i < 3; i++) Modes[i].Write(sb, "M" + i + ".");
+                for (int i = 0; i < 3; i++) Modes[i].Write(sb, "M" + i + ".", i == 2 && SavedPerfOffset >= 0 ? SavedPerfOffset : Modes[i].TdpOffset);
                 sb.AppendLine("Key=" + (int)Key);
                 sb.AppendLine("KeyId=" + KeyId);
                 sb.AppendLine("KeyData=" + KeyData);
@@ -356,6 +508,32 @@ namespace Ohman {
                 sb.AppendLine("BenchMeasure=" + BenchMeasure);
                 sb.AppendLine("ShareLayout=" + ShareLayout);
                 sb.AppendLine("BenchPill=" + BenchPill);
+                sb.AppendLine("PerfUnleash=" + (SavedUnleash >= 0 ? SavedUnleash == 1 : PerfUnleash));
+                sb.AppendLine("CpuPl1=" + CpuPl1);
+                sb.AppendLine("CpuPl2=" + CpuPl2);
+                sb.AppendLine("CpuPl4=" + CpuPl4);
+                sb.AppendLine("CpuIccMax=" + CpuIccMax);
+                sb.AppendLine("SurfaceTempC=" + SurfaceTempC);
+                sb.AppendLine("BatteryMinPct=" + BatteryMinPct);
+                sb.AppendLine("LoadLine=" + LoadLine);
+                sb.AppendLine("SystemFanPct=" + SystemFanPct);
+                sb.AppendLine("CpuVoltOffsetMv=" + CpuVoltOffsetMv);
+                sb.AppendLine("GpuCoreOffsetMhz=" + GpuCoreOffsetMhz);
+                sb.AppendLine("GpuMemOffsetMhz=" + GpuMemOffsetMhz);
+                if (CpuRatioP.Length > 0) sb.AppendLine("CpuRatioP=" + CpuRatioP);
+                if (CpuRatioE.Length > 0) sb.AppendLine("CpuRatioE=" + CpuRatioE);
+                sb.AppendLine("GameMode=" + GameMode);
+                sb.AppendLine("GameCurve=" + Engine.Word(Engine.SourceKeys, GameCurveSource));
+                sb.AppendLine("GamePl1=" + GamePl1);
+                sb.AppendLine("GamePl2=" + GamePl2);
+                sb.AppendLine("GameExtra=" + GameExtra.Replace('\r', ' ').Replace('\n', ' '));
+                sb.AppendLine("BatteryHz=" + BatteryHz);
+                sb.AppendLine("AcHz=" + AcHz);
+                sb.AppendLine("CurveHysteresisC=" + CurveHysteresisC);
+                sb.AppendLine("BoostPerf=" + Engine.Word(Engine.BoostWords, BoostPerf));
+                sb.AppendLine("BoostBalanced=" + Engine.Word(Engine.BoostWords, BoostBalanced));
+                sb.AppendLine("BoostEco=" + Engine.Word(Engine.BoostWords, BoostEco));
+                sb.AppendLine("CpuTccOffset=" + CpuTccOffset);
                 var games = new List<string>(GameSettings.Keys);
                 games.Sort(StringComparer.Ordinal);
                 foreach (string g in games) if (g.IndexOf('=') < 0) sb.AppendLine("Game." + g + "=" + GameSettings[g].Replace('\r', ' ').Replace('\n', ' '));   // a key with '=' would read back as another
@@ -395,7 +573,7 @@ namespace Ohman {
         public event Action<Rgb[]> FrameChanged;           // an effect frame was written to the keyboard (worker thread)
 
         public static readonly string[] ModeNames = { "Eco", "Balanced", "Performance" };
-        public byte[] ModeBytes { get { return new byte[] { S.EcoCool ? P.ModeCool : P.ModeEco, P.ModeBalanced, P.ModePerformance }; } }
+        public byte[] ModeBytes { get { return new byte[] { S.EcoCool ? P.ModeCool : P.ModeEco, P.ModeBalanced, P.HasUnleash && S.PerfUnleash ? OghLimits.UnleashMode : P.ModePerformance }; } }
         public bool OnBattery;                              // mirrored into the SetMode payload like OGH does (BiosAutoFanControlInDc)
         public volatile bool ScreenOff;                     // the console display is off (screen timeout, lid shut with no other screen, modern standby)
 
@@ -473,14 +651,17 @@ namespace Ohman {
         /// The scripted run calls these in the order and at the clock times it chooses.</summary>
         public void ScriptedTick(char which) {
             if (!Scripted) return;
-            if (which == 'f') FanTick(); else if (which == 'g') GuardTick(); else if (which == 'h') Heartbeat();
+            if (which == 'f') FanTick(); else if (which == 'g') GuardTick(); else if (which == 'h') Heartbeat(); else if (which == 'p') ClipTick(); else if (which == 'a') GameTick();
         }
 
         public int ModeIndex { get { return Math.Max(0, Math.Min(2, S.ModeIndex)); } }
         public byte ModeByte { get { return ModeBytes[ModeIndex]; } }
         public string ModeName { get { return ModeNames[ModeIndex]; } }
-        public int BaseTdp { get { return Info.Valid && Info.DefaultConcurrentTdp > 0 ? Info.DefaultConcurrentTdp : P.TdpBase; } }
-        public int MaxOffset { get { return P.TdpGainMax; } }
+        public int BaseTdp { get { return !P.TdpBaseFixed && Info.Valid && Info.DefaultConcurrentTdp > 0 ? Info.DefaultConcurrentTdp : P.TdpBase; } }
+        public int MaxOffset { get { return Unleashed ? OghLimits.UnleashOffset : P.TdpGainMax; } }
+        /// <summary>Performance with the Unleash flag on a board that offers it (mode byte 0x04).</summary>
+        public bool Unleashed { get { return P.HasUnleash && S.PerfUnleash && ModeIndex == 2; } }
+        public string ModeLabel { get { return Unleashed ? "Unleash" : ModeName; } }
         public int CurrentTdp { get { return BaseTdp + Math.Max(0, Math.Min(MaxOffset, S.TdpOffset)); } }   // clamped here too: the file is hand-editable
         public uint KeyId { get { return S.KeyId != 0 ? S.KeyId : P.KeyEventId; } }       // learned value wins, else the profile's
         public uint KeyData { get { return S.KeyId != 0 ? S.KeyData : P.KeyEventData; } }
@@ -553,6 +734,11 @@ namespace Ohman {
             Supported = prof != null || Hw.IsDemo;
             if (prof != null) P = prof;
             Log.Write("platform: model='" + Model + "' board='" + Board + "' -> " + (prof != null ? prof.Name : "no profile of its own, built from the firmware" + (Platforms.Reported(Board) ? " (verified by an owner)" : "")));
+            // --board is a test aid: on real hardware the tuning page needs the real board, not the pretended one
+            if (P.OghTuning && !Hw.IsDemo && !string.IsNullOrEmpty(Platforms.BoardOverride) && !string.Equals(Dmi.Board(), Board, StringComparison.OrdinalIgnoreCase)) {
+                P.OghTuning = false;
+                Log.Write("tuning: off, --board " + Board + " is not this machine's board (" + Dmi.Board() + ")");
+            }
             try {
                 // The fan table (0x2F) is not in every firmware's command set: a 2018 OMEN answers 0x28 happily and
                 // returns rc 3 for this one. It used to be the first call in this block, so a board that simply had
@@ -613,6 +799,7 @@ namespace Ohman {
             if (S.EcoOnBattery && OnBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; S.ModeIndex = 0; Log.Write("on battery at start: Eco (user mode " + ModeNames[modeBeforeBattery] + " kept)"); }
             // a mode's custom curve starts as this model's own curve; before the profile is known there is nothing to copy
             foreach (var m in S.Modes) {
+                if (P.RefuseMaxFan && m.Fan == FanMode.Max) m.Fan = FanMode.Auto;     // a Max saved before this board refused it
                 if (m.CurveLevels == null) m.CurveLevels = VendorCurveAt(false);
                 if (m.GpuCurveLevels == null) m.GpuCurveLevels = VendorCurveAt(true);
             }
@@ -620,12 +807,15 @@ namespace Ohman {
             ApplyRefreshRate(OnBattery);
             NoteFanMode(S.Fan);
             curveWaitUntil = NowUtc.AddSeconds(FirstReadingWaitSec);
+            TakeBaseline();
             ApplyAll(false);
             if (Scripted) return;               // no key watcher and no timers: the script turns them by hand (ScriptedTick)
             StartKeyWatcher();
             heartbeat = new System.Threading.Timer(delegate { Heartbeat(); }, null, S.HeartbeatSec * 1000, S.HeartbeatSec * 1000);
             guard = new System.Threading.Timer(delegate { GuardTick(); }, null, 10000, 10000);
             fanTimer = new System.Threading.Timer(delegate { FanTick(); }, null, 5000, 5000);
+            if (P.OghTuning) clipTimer = new System.Threading.Timer(delegate { ClipTick(); }, null, 1000, 1000);
+            if (GameScan != null) gameTimer = new System.Threading.Timer(delegate { GameTick(); }, null, GameEveryMs, GameEveryMs);
         }
 
         System.Threading.Timer fanTimer;
@@ -741,7 +931,7 @@ namespace Ohman {
                         MaxFan(false, "Reset max fan");
                         if (Route == FanRoute.Ec) ReleaseEcFans("reset");
                         else WriteLevels(P.Curve.Fallback, P.Curve.Fallback, "Reset fan level");
-                        Try(delegate { Hw.SetMode(P.ModeBalanced, true); }, "Reset mode");
+                        SendMode(P.ModeBalanced, true, "Reset mode", false);
                         exitMode = P.ModeBalanced;   // Park re-sends the mode on the way out; it must not undo this one
                     }
                     done.Add("set the mode back to balanced and handed the fans back");
@@ -782,6 +972,8 @@ namespace Ohman {
             try { if (fanTimer != null) fanTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
             try { if (guard != null) guard.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
             try { if (heartbeat != null) heartbeat.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+            try { if (clipTimer != null) clipTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
+            try { if (gameTimer != null) gameTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch { }
             try { workReady.Set(); } catch { }
             // Give the keyboard back before anything else. To paint it at all we switch Windows Dynamic Lighting
             // off, and we were never switching it back: quitting left the keyboard frozen on the last thing we
@@ -796,7 +988,20 @@ namespace Ohman {
                 }
             } catch (Exception ex) { Log.Write("release lighting: " + ex.Message); }
             ReleasePerKey();
+            RestoreBoost();
             if (!BiosOk || Simulated || ReadOnly) return;
+            // OGH tuning back to the firmware's own (D6), in its own try: a failure never skips the fan hand-off, and
+            // the baseline is saved either way, marked clean only when every restore step succeeded.
+            if (P.OghTuning) {
+                bool clean = false;
+                try {
+                    lock (applySync) clean = RestoreTuning();
+                }
+                catch (Exception ex) {
+                    Log.Write("tuning restore on exit: " + ex.Message);
+                }
+                SaveBaseline(clean);
+            }
             try {
                 // Max fan is a flag the firmware holds until something clears it, and once we have exited nothing
                 // will. This used to return early when Max was on or the guard was engaged - "already at maximum,
@@ -827,9 +1032,13 @@ namespace Ohman {
                 // not: quitting with max fan on left 0x62 at 0x06 and both fans stopped at 101 C, and OMEN Gaming
                 // Hub could not start them either. The level above stays for firmware that ignores the byte. The
                 // next start clears it again in ApplyAll before the first level is written.
+                // Unleash (0x04) ends with us, as in 1.4.2: the firmware gets Performance's own byte.
                 byte m = exitMode >= 0 ? (byte)exitMode : ModeByte;
+                if (m == OghLimits.UnleashMode) {
+                    m = P.ModePerformance;
+                }
                 bool handed;
-                lock (applySync) handed = Try(delegate { Hw.SetMode(m, true); }, "Fans to the firmware on exit");
+                lock (applySync) handed = SendMode(m, true, "Fans to the firmware on exit", false);
                 if (handed) Log.Write("fans handed to the firmware's own curve (mode 0x" + m.ToString("X2") + ", fan control by BIOS)");
             } catch (Exception ex) { Log.Write("park fans: " + ex.Message); }
         }
@@ -848,6 +1057,8 @@ namespace Ohman {
             try { if (fx != null) fx.Dispose(); } catch { }
             CloseDriver();
             try { if (fanTimer != null) fanTimer.Dispose(); } catch { }
+            try { if (clipTimer != null) clipTimer.Dispose(); } catch { }
+            try { if (gameTimer != null) gameTimer.Dispose(); } catch { }
             try { if (heartbeat != null) heartbeat.Dispose(); } catch { }
             try { if (guard != null) guard.Dispose(); } catch { }
             try { if (watcher != null) watcher.Dispose(); } catch { }
@@ -919,10 +1130,11 @@ namespace Ohman {
             lock (applySync) {
                 if (!BiosOk && !Hw.IsDemo) return;
                 ClearMaxFirst();
-                Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");
+                SendMode(ModeByte, FansByBios, "Set mode", false);
                 ApplyFanCore(true);
                 ApplyPowerCore();
                 ApplyGpuCore();
+                ApplyBoost();
                 if (S.SyncWinPower) SetWinPowerOverlay(ModeIndex);
                 LastHeartbeat = Now;
                 ApplyLightCore();
@@ -1141,6 +1353,11 @@ namespace Ohman {
             // CPU curve for as long as the dGPU slept, and the GPU curve looked ignored (reported on Discord).
             // A temperature that is merely missing, GPU awake, keeps the linked fallback.
             if (!curve.Linked && GpuAsleep && double.IsNaN(gpu) && curve.GpuTemps != null && curve.GpuTemps.Length > 0) gpu = curve.GpuTemps[0];
+            // OGH's fan source: a linked custom curve may follow one chip instead of the hotter one.
+            bool pick = curve.Linked && S.Fan == FanMode.Custom && !double.IsNaN(cpu) && !double.IsNaN(gpu);
+            int source = gameApplied && S.GameCurveSource >= 0 ? S.GameCurveSource : S.Cur.CurveSource;   // a running game's own source first
+            if (pick && source == 0) gpu = double.NaN;
+            else if (pick && source == 1) cpu = double.NaN;
             int[] t = curve.Target(cpu, gpu, ir);
             if (CpuBlind) { t[0] = Math.Max(t[0], curve.Fallback); t[1] = Math.Max(t[1], curve.Fallback); }
             return t;
@@ -1371,6 +1588,7 @@ namespace Ohman {
         /// <summary>Set by the fan test in the report process: 1 = the rpm pair moved the fans, 2 = the percent pair.</summary>
         public int EcPairFound;
         void CloseDriver() {
+            try { if (Cpu != null) Cpu.RestoreTuning(); } catch { }          // IccMax, voltage offset and ratios as read at start
             try { if (Cpu != null) Cpu.RestorePackageLimits(); } catch { }   // exit, removal, switched off: as we found it
             try { if (Cpu != null) Cpu.Dispose(); } catch { }
             try { if (Ec != null) Ec.Dispose(); } catch { }
@@ -1507,6 +1725,12 @@ namespace Ohman {
         /// So the first time Max is asked for, the next readings are watched (NoteFanLevelsCore); a flag that moved
         /// nothing is remembered, and from then on Max is the ceiling written as a level, with the flag still sent.
         void MaxFan(bool on, string what) {
+            // 8D3F locks up on 0x27: the flag never goes out, and max (the guard's too) is the ceiling as a level.
+            if (P.RefuseMaxFan) {
+                maxFlagOn = false;
+                if (on) WriteLevels(P.Curve.Ceiling, P.Curve.Ceiling, what + " as the ceiling level (0x27 refused on this board)");
+                return;
+            }
             bool sent = Try(delegate { Hw.GetFanCount(); Hw.SetMaxFan(on); }, what);
             if (!on) {
                 maxAskedAt = DateTime.MinValue;
@@ -1573,7 +1797,7 @@ namespace Ohman {
         /// not touch, so a held pair is released outright. Caller holds applySync.</summary>
         void ScreenOffHandoff(bool sendMode) {
             if (Route == FanRoute.Ec && Ec != null && (curLevel1 >= 0 || curLevel2 >= 0)) ReleaseEcFans("screen off");
-            if (sendMode) Try(delegate { Hw.SetMode(ModeByte, true); }, "Fans to the firmware");
+            if (sendMode) SendMode(ModeByte, true, "Fans to the firmware", true);
         }
 
         // A CPU temperature at idle swings several degrees every few seconds. Feeding that straight into the curve
@@ -1634,6 +1858,15 @@ namespace Ohman {
                 // +1: the tick is 5 s and lands a few ms either side, so 10 s means the second tick, not the third
                 if ((Now - spinUpSince).TotalSeconds + 1 < S.Cur.CurveRamp) n1 = n2 = 0;
             }
+            // Hysteresis: a step down waits until the hotter chip is CurveHysteresisC below where the fans last stepped up,
+            // so a temperature hovering on a curve point does not walk the fans up and down every tick.
+            double drive = double.IsNaN(smoothCpu) ? smoothGpu : double.IsNaN(smoothGpu) ? smoothCpu : Math.Max(smoothCpu, smoothGpu);
+            bool down = n1 <= curLevel1 && n2 <= curLevel2 && (n1 < curLevel1 || n2 < curLevel2);
+            if (S.CurveHysteresisC > 0 && !immediate && down && !double.IsNaN(drive) && !double.IsNaN(hystAt) && drive > hystAt - S.CurveHysteresisC) {
+                n1 = curLevel1;
+                n2 = curLevel2;
+            }
+            bool up = n1 > curLevel1 || n2 > curLevel2;
             bool changed = n1 != curLevel1 || n2 != curLevel2;
             bool refresh = (Now - lastFanWrite).TotalSeconds >= 30;     // keep-alive even when steady
             // a change smaller than the deadband is not worth a write, unless it is on its way up or we are refreshing
@@ -1642,9 +1875,11 @@ namespace Ohman {
             if (!changed && !refresh) return;
             bool ok = WriteLevels(n1, n2, "Fan curve");
             lastFanWrite = Now;
+            if (ok && (immediate || up)) hystAt = drive;
             if (changed && ok) Log.Write("curve " + n1 + "/" + n2 + " (target " + target[0] + ", cpu " + Fmt(smoothCpu) + " gpu " + Fmt(smoothGpu) + " ir " + Fmt(IrTemp) + ")");
         }
         DateTime lastFanWrite = DateTime.MinValue;
+        double hystAt = double.NaN;                 // hotter chip when the curve last stepped up (CurveHysteresisC)
         const int FirstReadingWaitSec = 12;         // two fan ticks: the sensors answer about three seconds after the first apply
         bool tempEverSeen, firstWritePending;       // a temperature has arrived this session; the first curve write is waiting for one
         DateTime curveWaitUntil = DateTime.MinValue;   // UTC, set at Init: how long the first curve write may wait for a reading
@@ -1718,7 +1953,8 @@ namespace Ohman {
         // refusals in a row are an answer: stop sending it, hide the row, say so once. A new start asks again.
         int powerFailures;
         public bool PowerRefused;
-        void ApplyPowerCore() {
+        void ApplyPowerCore() { ApplyPowerCore(false); }
+        void ApplyPowerCore(bool heartbeat) {
             if (P.HasPowerGain && !PowerRefused && !ReadOnly) {
                 if (Try(delegate { Hw.SetConcurrentTdp(CurrentTdp); }, "Set power", powerFailures == 0)) powerFailures = 0;
                 else if (++powerFailures >= 3) {
@@ -1728,6 +1964,8 @@ namespace Ohman {
                 }
             }
             ApplyCpuLimits();
+            ApplyTuningCore(heartbeat);
+            ApplyTccOffset();
         }
         int cpuLimitFailures;
         string cpuLimitWhy;
@@ -1737,12 +1975,763 @@ namespace Ohman {
             if (P.CpuPl1 == null || P.CpuPl1.Length < 3 || ReadOnly || cpuLimitFailures >= 3) return;
             int pl1 = P.CpuPl1[ModeIndex], pl2 = P.CpuPl2 > 0 ? Math.Max(pl1, P.CpuPl2) : pl1;
             if (P.CpuLimitVia == CpuLimitRoute.Mailbox) {
-                if (Try(delegate { Hw.SetCpuPowerLimits(pl1, pl2); }, "CPU power limit", cpuLimitFailures == 0)) cpuLimitFailures = 0;
+                if (Try(delegate { Hw.SetCpuPowerLimits(pl1, pl2, -1); }, "CPU power limit", cpuLimitFailures == 0)) cpuLimitFailures = 0;
                 else if (++cpuLimitFailures >= 3) Log.Write("cpu power limit: refused three times; not sent again this session");
             } else if (P.CpuLimitVia == CpuLimitRoute.Msr && Cpu != null) {
                 string why = Cpu.SetPackageLimits(pl1, pl2);
                 if (why != cpuLimitWhy) { cpuLimitWhy = why; Log.Write(why == null ? "cpu limits: PL1 " + pl1 + " W, PL2 " + pl2 + " W (" + ModeName + ", OGH's values)" : "cpu limits not set: " + why); }
             }
+        }
+
+        // ---------- OGH tuning (8D3F) ----------
+        // Each part writes only when the register reads back different from the setting, and logs each write once.
+        // Three failures of one part stop it until a setting changes (ApplyKey clears the count).
+        public delegate bool GpuOcReader(
+            out int coreMhz,
+            out int memMhz
+        );
+        /// <summary>Set by the Windows build: GpuOc.Set (null = done, else why) and GpuOc.Read. Null = no GPU offsets.</summary>
+        public static Func<int, int, string> GpuOcSet;
+        public static GpuOcReader GpuOcRead;
+        bool ratiosSent, gpuOcSent;
+        int loadLineStart = -1;
+        string limitsSent;      // "PL1/PL2/PL4" of the last 0x29 accepted since the last mode write; null = the mode's firmware default
+        string limitsLogged;    // the limits last logged as in force, so the re-send after each mode write stays quiet
+        readonly Dictionary<string, int> tuneFails = new Dictionary<string, int>();
+        readonly PowerClip clip = new PowerClip();
+        System.Threading.Timer clipTimer;
+
+        /// <summary>Caller holds applySync.</summary>
+        void ApplyTuningCore(bool heartbeat) {
+            if (!P.OghTuning || ReadOnly) {
+                return;
+            }
+            ApplyUnleashLimits(heartbeat);
+            ApplyIccMax();
+            ApplyRatios();
+            ApplyVoltOffset();
+            ApplyLoadLine();
+            ApplyGpuOffsets();
+        }
+
+        /// <summary>Unleash's or a running game's PL1/PL2/PL4 (PL1 clipped by PowerClip) through 0x29. A mode write resets
+        /// the firmware's copy to that mode's own default (8D3F probe: 0x30 55 W, 0x31 and 0x04 90 W), so leaving sends no
+        /// 0x29 restore: the mode written again is the restore. Caller holds applySync.</summary>
+        void ApplyUnleashLimits(bool heartbeat) {
+            // 1. off: the mode's firmware default takes over; a mode write since the last 0x29 already put it back
+            bool game = GameLimits && !stopping;
+            bool on = (Unleashed || game) && !stopping;
+            if (!on) {
+                if (limitsLogged == null) {
+                    return;
+                }
+                if (limitsSent != null && !stopping && !SendMode(ModeByte, FansByBios, "Set mode", false)) {
+                    return;   // tried again on the next apply
+                }
+                limitsSent = null;
+                limitsLogged = null;
+                Log.Write("tuning: cpu limits " + (stopping ? "go back to the firmware default with the exit mode write" : "back to the firmware default of mode 0x" + ModeByte.ToString("X2")) + " (no 0x29 restore: a mode write resets the firmware's copy)");
+                return;
+            }
+
+            // 2. target: a game's own over Unleash's, PL1 clipped by PowerClip unless the game's is lower (-1 = 0xFF, leave)
+            int set1 = game && S.GamePl1 > 0 ? S.GamePl1 : Unleashed ? S.CpuPl1 : -1;
+            int set2 = game && S.GamePl2 > 0 ? S.GamePl2 : Unleashed ? S.CpuPl2 : -1;
+            bool clipped = clip.Pl1 > 0 && !(game && S.GamePl1 > 0 && S.GamePl1 < clip.Pl1);
+            int first = clipped ? clip.Pl1 : set1;
+            int[] want = { first, set2 > 0 ? Math.Max(first, set2) : -1, Unleashed ? S.CpuPl4 : -1 };
+            string text = want[0] + "/" + want[1] + "/" + want[2];
+
+            // 3. 0x29 sets the firmware's own copy, not 0x610 (8D3F live: PL1 55 held the package at 55 W while 0x610
+            //    kept reading 90), so the last accepted write is the reference. SendMode drops it with every mode write;
+            //    the heartbeat re-sends anyway, as OGH re-applies it.
+            if (text == limitsSent && !heartbeat) {
+                return;
+            }
+            if (!TuneDue("cpu limits")) {
+                return;
+            }
+
+            // 4. write; every success resets the failure count, and only new values or a recovery are logged
+            string why = null;
+            try {
+                Hw.SetCpuPowerLimits(want[0], want[1], want[2]);
+            }
+            catch (Exception ex) {
+                why = ex.Message;
+            }
+            int fails;
+            tuneFails.TryGetValue("cpu limits", out fails);
+            if (why == null) {
+                limitsSent = text;
+            }
+            if (why == null && fails == 0 && text == limitsLogged) {
+                return;
+            }
+            if (why == null) {
+                limitsLogged = text;
+            }
+            TuneDone("cpu limits", "PL1/PL2/PL4 " + text + " W" + (game ? " (game)" : " (Unleash)"), why);
+        }
+
+        /// <summary>The mode command. It resets the firmware's 0x29 copy to the mode's default, so limitsSent is dropped;
+        /// resend puts Unleash or game limits back at once, for callers that do not run ApplyPowerCore next (they then
+        /// hold applySync).</summary>
+        bool SendMode(
+            byte mode,
+            bool fanControlByBios,
+            string what,
+            bool resend
+        ) {
+            if (!Try(delegate { Hw.SetMode(mode, fanControlByBios); }, what)) {
+                return false;
+            }
+            limitsSent = null;
+            if (resend && P.OghTuning && !ReadOnly) {
+                ApplyUnleashLimits(false);
+            }
+            return true;
+        }
+
+        /// <summary>Unleash's IccMax, else the baseline's whenever the register differs from it (an unclean exit may have
+        /// left Ohman's value behind).</summary>
+        void ApplyIccMax() {
+            if (Cpu == null) {
+                return;
+            }
+            bool own = Unleashed && !stopping && S.CpuIccMax > 0;
+            int want = own ? S.CpuIccMax : Cpu.StartupIccMax;
+            if (want <= 0) {
+                return;
+            }
+            int now = Cpu.GetIccMax();
+            if (now < 0 || now == want || !TuneDue("IccMax")) {
+                return;
+            }
+            string why = Cpu.SetIccMax(want);
+            TuneDone("IccMax", want + " A" + (own ? "" : " (restored: baseline value)"), why);
+        }
+
+        void ApplyRatios() {
+            if (Cpu == null) {
+                return;
+            }
+            byte[] p = ParseRatios(S.CpuRatioP), e = ParseRatios(S.CpuRatioE);
+            if (p == null && ratiosSent) {
+                p = Cpu.StartupRatios(false);
+            }
+            if (e == null && ratiosSent) {
+                e = Cpu.StartupRatios(true);
+            }
+            bool differ = RatiosDiffer(p, Cpu.GetRatios(false), Cpu.StartupRatios(false)) || RatiosDiffer(e, Cpu.GetRatios(true), Cpu.StartupRatios(true));
+            if (!differ || !TuneDue("ratios")) {
+                return;
+            }
+            string why = Cpu.SetRatios(p, e);
+            if (why == null) {
+                ratiosSent = S.CpuRatioP.Length > 0 || S.CpuRatioE.Length > 0;
+            }
+            TuneDone("ratios", "P [" + S.CpuRatioP + "] E [" + S.CpuRatioE + "]", why);
+        }
+
+        /// <summary>Eight ratios 0..255 (0 = leave that group), or null.</summary>
+        static byte[] ParseRatios(string text) {
+            if (string.IsNullOrEmpty(text)) {
+                return null;
+            }
+            string[] parts = text.Split(',');
+            if (parts.Length != 8) {
+                return null;
+            }
+            byte[] ratios = new byte[8];
+            for (int i = 0; i < 8; i++) {
+                int n;
+                if (!Settings.TryInt(parts[i].Trim(), out n) || n < 0 || n > 255) {
+                    return null;
+                }
+                ratios[i] = (byte)n;
+            }
+            return ratios;
+        }
+
+        static bool RatiosDiffer(
+            byte[] want,
+            byte[] now,
+            byte[] start
+        ) {
+            if (want == null) {
+                return false;
+            }
+            if (now == null || start == null) {
+                return true;
+            }
+            for (int i = 0; i < want.Length && i < now.Length && i < start.Length; i++) {
+                if (want[i] != 0 && Math.Min(want[i], start[i]) != now[i]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>The set offset; 0 (off) is the baseline's own, written whenever the register differs from it.</summary>
+        void ApplyVoltOffset() {
+            if (Cpu == null || Cpu.VoltUnsupported) {
+                return;
+            }
+            int want = S.CpuVoltOffsetMv != 0 ? S.CpuVoltOffsetMv : Cpu.StartupVoltOffset;
+            if (want == int.MinValue || Cpu.GetVoltOffset() == want || !TuneDue("voltage offset")) {
+                return;
+            }
+            string why = Cpu.SetVoltOffset(want);
+            TuneDone("voltage offset", want + " mV" + (S.CpuVoltOffsetMv != 0 ? "" : " (restored: baseline value)"), why);
+        }
+
+        /// <summary>OGH never resets the load line; the level found is kept for the exit, and nothing is written while
+        /// that level is unknown.</summary>
+        void ApplyLoadLine() {
+            if (S.LoadLine <= 0 || !TuneDue("load line")) {
+                return;
+            }
+            int now = -1;
+            string why = null;
+            try {
+                now = Hw.GetLoadLine();
+                if (loadLineStart <= 0 && now > 0) {
+                    loadLineStart = now;
+                }
+                if (loadLineStart <= 0) {
+                    why = "start level unknown (0x36 reads " + now + "); not written without a level to put back";
+                }
+                else if (now != S.LoadLine) {
+                    why = WriteLoadLine(S.LoadLine);
+                }
+            }
+            catch (Exception ex) {
+                why = ex.Message;
+            }
+            if (why == null && now == S.LoadLine) {
+                return;
+            }
+            TuneDone("load line", "level " + S.LoadLine + " (read " + now + ")", why);
+        }
+
+        /// <summary>Null when the load line holds level after the write, else why. 8D3F answers 0x37 with rc 5 and
+        /// still applies it, so rc 5 with a matching 0x36 readback counts as done. Other errors propagate.</summary>
+        string WriteLoadLine(
+            int level
+        ) {
+            // 1. the write; a BIOS refusal is kept for the readback below
+            BiosException refusal = null;
+            try {
+                Hw.SetLoadLine(level);
+            }
+            catch (BiosException ex) {
+                refusal = ex;
+            }
+            if (refusal == null) {
+                return null;
+            }
+            if (refusal.Code != 5) {
+                return refusal.Message;
+            }
+
+            // 2. rc 5: done when 0x36 reads the level back
+            int back = Hw.GetLoadLine();
+            Log.Write("tuning: load line " + level + ": BIOS rc 5, 0x36 reads " + back + (back == level ? "; counted as set" : ""));
+            if (back != level) {
+                return refusal.Message + "; 0x36 reads " + back;
+            }
+            return null;
+        }
+
+        void ApplyGpuOffsets() {
+            int core = S.GpuCoreOffsetMhz, mem = S.GpuMemOffsetMhz;
+            if (GpuOcSet == null || Hw.IsDemo || Scripted || (core == 0 && mem == 0 && !gpuOcSent)) {
+                return;
+            }
+            int readCore, readMem;
+            // offsets already in force (left by an unclean exit) are still Ohman's, so the exit puts them back to 0
+            if (GpuOcRead != null && GpuOcRead(out readCore, out readMem) && readCore == core && readMem == mem) {
+                gpuOcSent = core != 0 || mem != 0;
+                return;
+            }
+            if (!TuneDue("GPU offsets")) {
+                return;
+            }
+            string why = GpuOcSet(core, mem);
+            if (why == null) {
+                gpuOcSent = core != 0 || mem != 0;
+            }
+            TuneDone("GPU offsets", "core +" + core + " MHz, memory +" + mem + " MHz", why);
+        }
+
+        /// <summary>Exit (D6): limits to the mode's firmware default, the load line as found, GPU offsets 0, CPU registers
+        /// as the baseline holds them. True when every step succeeded. Caller holds applySync.</summary>
+        bool RestoreTuning() {
+            // 1. limits: stopping is set, so this only logs; Park's mode write right after puts back the firmware default
+            Log.Write("tuning: exit restores the baseline (load line, GPU offsets, CPU registers); the limits go back with the exit mode write");
+            List<string> failed = new List<string>();
+            ApplyUnleashLimits(false);
+
+            // 2. load line, when it differs from the start level
+            if (loadLineStart > 0) {
+                string why = null;
+                int now = -1;
+                try {
+                    now = Hw.GetLoadLine();
+                    if (now != loadLineStart) why = WriteLoadLine(loadLineStart);
+                }
+                catch (Exception ex) {
+                    why = ex.Message;
+                }
+                if (now != loadLineStart) Log.Write(why == null ? "tuning: load line back to level " + loadLineStart : "tuning: load line on exit: " + why);
+                if (why != null) {
+                    failed.Add("load line");
+                }
+            }
+
+            // 3. GPU offsets, only when we set them
+            if (gpuOcSent && GpuOcSet != null) {
+                string why = GpuOcSet(0, 0);
+                Log.Write(why == null ? "tuning: GPU offsets back to 0" : "tuning: GPU offsets on exit: " + why);
+                if (why != null) {
+                    failed.Add("GPU offsets");
+                }
+            }
+
+            // 4. CPU registers (ratios, voltage, IccMax, TCC) as the baseline holds them; again in CloseDriver, a no-op then
+            if (Cpu != null && !Cpu.RestoreTuning()) {
+                failed.Add("CPU registers");
+            }
+            if (failed.Count > 0) {
+                Log.Write("tuning: exit restore incomplete (" + string.Join(", ", failed.ToArray()) + " failed); the baseline stays Clean=0 for the next start");
+            }
+            return failed.Count == 0;
+        }
+
+        static string BaselinePath { get { return Path.Combine(AppPaths.StateDir, Program.FileStem + ".baseline"); } }
+        string baselineText;                // key=value lines of the startup baseline, without the clean mark
+        string baselineSource;              // where baselineText came from, named again in the exit log
+
+        /// <summary>The exit restore's targets (D6), read once and kept on disk with a clean-exit mark. After a crash
+        /// the registers still hold what Ohman wrote, so that start takes the file instead of reading them again.</summary>
+        void TakeBaseline() {
+            // 1. only where tuning writes real registers
+            if (!P.OghTuning || ReadOnly || Hw.IsDemo || Cpu == null) {
+                return;
+            }
+
+            // 2. the file from last time; Clean=0 there means that session never reached its exit restore
+            string[] lines = new string[0];
+            if (File.Exists(BaselinePath)) {
+                try {
+                    lines = File.ReadAllLines(BaselinePath);
+                }
+                catch (Exception ex) {
+                    Log.Write("baseline: " + ex.Message);
+                }
+            }
+            Dictionary<string, string> b = new Dictionary<string, string>();
+            foreach (string line in lines) {
+                int eq = line.IndexOf('=');
+                if (eq > 0) b[line.Substring(0, eq)] = line.Substring(eq + 1).Trim();
+            }
+            string clean;
+            bool unclean = b.TryGetValue("Clean", out clean) && clean == "0";
+            string fault = unclean ? BaselineFault(b) : null;
+            bool reuse = unclean && fault == null;
+            string boot = DateTime.UtcNow.AddMilliseconds(-(double)(uint)Environment.TickCount).ToString("yyyy-MM-dd'T'HH:mm'Z'", CultureInfo.InvariantCulture);
+            if (fault != null) {
+                Log.Write("baseline: unclean exit last time, but the persisted baseline is not used (" + fault + "); reading the hardware");
+            }
+
+            // 3. otherwise the registers now, which the last clean exit left as it found them
+            if (!reuse) {
+                int pl1, pl2, pl4, ac, dc;
+                Cpu.ReadLimits(out pl1, out pl2, out pl4);
+                byte[] p = Cpu.GetRatios(false), e = Cpu.GetRatios(true);
+                int[] volt = Cpu.GetVoltPlanes();
+                if (BoostRead == null || !BoostRead(out ac, out dc)) {
+                    ac = -1;
+                    dc = -1;
+                }
+                b = new Dictionary<string, string>();
+                b["Board"] = Board;
+                b["Boot"] = boot;
+                b["Pl1"] = pl1.ToString(CultureInfo.InvariantCulture);
+                b["Pl2"] = pl2.ToString(CultureInfo.InvariantCulture);
+                b["Pl4"] = pl4.ToString(CultureInfo.InvariantCulture);
+                b["IccMax"] = Cpu.GetIccMax().ToString(CultureInfo.InvariantCulture);
+                b["RatioP"] = p == null ? "0" : BitConverter.ToUInt64(p, 0).ToString("X16");
+                b["RatioE"] = e == null ? "0" : BitConverter.ToUInt64(e, 0).ToString("X16");
+                b["Tcc"] = Cpu.GetTccOffset().ToString(CultureInfo.InvariantCulture);
+                b["BoostAc"] = ac.ToString(CultureInfo.InvariantCulture);
+                b["BoostDc"] = dc.ToString(CultureInfo.InvariantCulture);
+                b["LoadLine"] = HwRead("LoadLine");
+                b["VoltCore"] = volt == null || volt[0] == int.MinValue ? "unread" : volt[0].ToString(CultureInfo.InvariantCulture);
+                b["VoltCache"] = volt == null || volt[1] == int.MinValue ? "unread" : volt[1].ToString(CultureInfo.InvariantCulture);
+            }
+
+            // 4. numbers; a value missing or unread stays -1 (voltage int.MinValue) and that part keeps its own first read
+            string[] keys = { "Pl1", "Pl2", "Pl4", "IccMax", "Tcc", "BoostAc", "BoostDc", "LoadLine" };
+            int[] v = new int[keys.Length];
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < keys.Length; i++) {
+                string s;
+                int n;
+                v[i] = -1;
+                if (b.TryGetValue(keys[i], out s) && Settings.TryInt(s, out n)) v[i] = n;
+            }
+            string[] voltKeys = { "VoltCore", "VoltCache" };
+            int[] voltStart = { int.MinValue, int.MinValue };
+            for (int i = 0; i < voltKeys.Length; i++) {
+                string s;
+                int n;
+                if (b.TryGetValue(voltKeys[i], out s) && Settings.TryInt(s, out n)) voltStart[i] = n;
+            }
+            ulong rp, re;
+            string sp, se;
+            b.TryGetValue("RatioP", out sp);
+            b.TryGetValue("RatioE", out se);
+            ulong.TryParse(sp ?? "", NumberStyles.HexNumber, CultureInfo.InvariantCulture, out rp);
+            ulong.TryParse(se ?? "", NumberStyles.HexNumber, CultureInfo.InvariantCulture, out re);
+            foreach (KeyValuePair<string, string> kv in b) {
+                if (kv.Key != "Clean") sb.Append(kv.Key).Append('=').Append(kv.Value).Append('\n');
+            }
+            baselineText = sb.ToString();
+
+            // 5. the exit restore and every "leave" put these back; the limits need none (the mode write resets them)
+            if (v[4] >= 0) tccStart = v[4];
+            if (v[5] >= 0 && v[6] >= 0) boostStart = new int[] { v[5], v[6] };
+            if (v[7] > 0) loadLineStart = v[7];
+            Cpu.SeedBaseline(v[3], rp, re, v[4], voltStart);
+            string savedBoot;
+            b.TryGetValue("Boot", out savedBoot);
+            baselineSource = reuse ? "unclean exit last time, using the persisted baseline " + BaselinePath + " (boot " + savedBoot + ", this boot " + boot + ")" : "read from the hardware";
+            Log.Write("baseline: " + baselineSource + ": " + baselineText.Replace('\n', ' ').Trim());
+            if (!reuse) {
+                SaveBaseline(false);
+            }
+        }
+
+        /// <summary>Null when a persisted baseline may stand in for the registers (L4, L7): this board, and every value
+        /// unread or inside what its register holds. Else why not. The boot stamp is only logged: an older boot's file
+        /// still serves when the rest holds.</summary>
+        string BaselineFault(Dictionary<string, string> b) {
+            // 1. this machine's board
+            string board;
+            if (!b.TryGetValue("Board", out board) || !string.Equals(board, Board, StringComparison.OrdinalIgnoreCase)) {
+                return "board " + (board ?? "missing") + ", this machine " + Board;
+            }
+
+            // 2. numbers: -1 or unread is unknown, anything else inside its range
+            string[] keys = { "Pl1", "Pl2", "Pl4", "IccMax", "Tcc", "BoostAc", "BoostDc", "LoadLine", "VoltCore", "VoltCache" };
+            int[] low = { OghLimits.Pl1Min, OghLimits.Pl2Min, OghLimits.Pl4Min, OghLimits.IccMin, 0, 0, 0, OghLimits.LoadLineMin, OghLimits.VoltMinMv, OghLimits.VoltMinMv };
+            int[] high = { OghLimits.Pl1Max, OghLimits.Pl2Max, OghLimits.Pl4Max, OghLimits.IccMax, 63, 6, 6, OghLimits.LoadLineMax, OghLimits.VoltMaxMv, OghLimits.VoltMaxMv };
+            for (int i = 0; i < keys.Length; i++) {
+                string s;
+                int n;
+                if (!b.TryGetValue(keys[i], out s) || !Settings.TryInt(s, out n) || n == -1) {
+                    continue;
+                }
+                if (n < low[i] || n > high[i]) {
+                    return keys[i] + " " + n + " outside " + low[i] + ".." + high[i];
+                }
+            }
+
+            // 3. ratios: one hex register each
+            foreach (string key in new string[] { "RatioP", "RatioE" }) {
+                string s;
+                ulong r;
+                if (b.TryGetValue(key, out s) && !ulong.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r)) {
+                    return key + " '" + s + "' is not a register value";
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The baseline with its mark: Clean=0 while running, Clean=1 once the exit restore ran.</summary>
+        void SaveBaseline(
+            bool clean
+        ) {
+            if (baselineText == null) {
+                return;
+            }
+            try {
+                File.WriteAllText(BaselinePath, baselineText + "Clean=" + (clean ? "1" : "0") + "\n");
+            }
+            catch (Exception ex) {
+                Log.Write("baseline: " + ex.Message);
+                return;
+            }
+            if (clean) {
+                Log.Write("baseline: exit restore done against the baseline " + baselineSource + ": " + baselineText.Replace('\n', ' ').Trim() + "; marked clean");
+            }
+        }
+
+        bool TuneDue(string what) {
+            int fails;
+            tuneFails.TryGetValue(what, out fails);
+            return fails < 3;
+        }
+
+        void TuneDone(
+            string what,
+            string detail,
+            string why
+        ) {
+            int fails;
+            tuneFails.TryGetValue(what, out fails);
+            if (why == null) {
+                tuneFails[what] = 0;
+                Log.Write("tuning: " + what + " " + detail);
+                return;
+            }
+            tuneFails[what] = fails + 1;
+            if (fails == 0) {
+                Log.Write("tuning: " + what + " not set: " + why);
+            }
+            if (fails + 1 == 3) {
+                Log.Write("tuning: " + what + " refused three times; not sent again until a setting changes");
+            }
+        }
+
+        void ClipTick() {
+            try {
+                lock (applySync) ClipStep();
+            }
+            catch (Exception ex) {
+                Log.Write("power clip: " + ex.Message);
+            }
+        }
+
+        /// <summary>One PowerClip second: the surface rule every 30th, the battery rule every one. Caller holds applySync.</summary>
+        void ClipStep() {
+            if (stopping || ReadOnly || !P.OghTuning) {
+                return;
+            }
+            int before = clip.Pl1;
+            bool on = Unleashed && (S.SurfaceTempC > 0 || S.BatteryMinPct > 0);
+            if (!on) {
+                clip.Reset();
+            }
+            else {
+                int ir = -1;
+                if (clip.IrDue && S.SurfaceTempC > 0) ir = Hw.GetIrTemperature();
+                int battery = PowerClip.BatteryPercent != null ? PowerClip.BatteryPercent() : -1;
+                clip.Step(S.CpuPl1, S.SurfaceTempC, ir, S.BatteryMinPct, battery, OnBattery);
+            }
+            if (clip.Pl1 == before) {
+                return;
+            }
+            Log.Write("power clip: PL1 " + (clip.Pl1 > 0 ? clip.Pl1 + " W" : "released to " + S.CpuPl1 + " W"));
+            ApplyUnleashLimits(false);
+        }
+
+        // ---------- tuning extras: game profile, processor boost mode, CPU temperature target ----------
+        /// <summary>Set by the Windows build: the running game's exe stem (CapFrameX's list plus GameExtra), or null.</summary>
+        public static Func<string, string> GameScan;
+        public delegate bool BoostReader(
+            out int ac,
+            out int dc
+        );
+        /// <summary>Set by the Windows build: PERFBOOSTMODE of the active scheme, read and written (null = done, else why).</summary>
+        public static BoostReader BoostRead;
+        public static Func<int, int, string> BoostWrite;
+        /// <summary>Set by the Windows build: Windows Game Mode, 1 on, 0 off, -1 never set (on by default).</summary>
+        public static Func<int> GameModeRead;
+        const int GameEveryMs = 5000;
+        System.Threading.Timer gameTimer;
+        string gameExe;                     // the running game, null = none
+        bool gameApplied;                   // its profile is in force (not started on battery)
+        bool gameSwitching;                 // the profile itself is changing the mode
+        bool gameUnleashBefore;
+        int gamePerfOffsetBefore;           // Performance gain before the game's unleash raised it
+        int gameModeBefore = -1;            // mode the game replaced, -1 = none to put back
+        int[] boostStart;                   // PERFBOOSTMODE AC/DC as found
+        bool boostSent;
+        bool tccSent;
+        int tccStart = -1;
+
+        bool GameProfileSet { get { return S.GameMode.Length > 0 || S.GameCurveSource >= 0 || S.GamePl1 > 0 || S.GamePl2 > 0; } }
+        bool GameLimits { get { return gameApplied && (S.GamePl1 > 0 || S.GamePl2 > 0); } }
+
+        void GameTick() {
+            try {
+                GameStep();
+            }
+            catch (Exception ex) {
+                Log.Write("game profile: " + ex.Message);
+            }
+        }
+
+        /// <summary>One look at the running processes: the first game starts the profile, the last one gone ends it.</summary>
+        void GameStep() {
+            if (stopping || ReadOnly || GameScan == null || (!GameProfileSet && gameExe == null)) {
+                return;
+            }
+            string exe = GameProfileSet ? GameScan(S.GameExtra) : null;
+            if (exe != null && gameExe == null) {
+                GameStart(exe);
+            }
+            else if (exe == null && gameExe != null) {
+                GameEnd();
+            }
+            else if (exe != null) {
+                gameExe = exe;
+            }
+        }
+
+        void GameStart(string exe) {
+            // 1. on battery forced Eco wins
+            gameExe = exe;
+            gameApplied = !ecoForcedByBattery;
+            if (!gameApplied) {
+                Log.Write("game profile: " + exe + " started on battery; Eco stays");
+                Changed();
+                return;
+            }
+
+            // 2. the mode, remembered for the end; the file keeps the owner's own
+            string now = Unleashed ? "unleash" : ModeKeys[ModeIndex];
+            if (S.GameMode.Length > 0 && S.GameMode != now) {
+                int before = ModeIndex;
+                bool unleashBefore = S.PerfUnleash;
+                int offsetBefore = S.Modes[2].TdpOffset;
+                // the owner's own go to the file first, so no save during the switch keeps the game's as the base
+                gameModeBefore = before;
+                gameUnleashBefore = unleashBefore;
+                gamePerfOffsetBefore = offsetBefore;
+                S.SavedModeOverride = before;
+                S.SavedUnleash = unleashBefore ? 1 : 0;
+                S.SavedPerfOffset = offsetBefore;
+                S.Save();
+                gameSwitching = true;
+                try {
+                    SetModeByName(S.GameMode);
+                }
+                finally {
+                    gameSwitching = false;
+                }
+            }
+
+            // 3. limits now; the curve source follows in TargetFor
+            lock (applySync) ApplyTuningCore(false);
+            Log.Write("game profile: " + exe + " started; mode " + (S.GameMode.Length > 0 ? S.GameMode : "kept") + ", curve source " + Word(SourceKeys, S.GameCurveSource)
+                + ", PL1/PL2 " + S.GamePl1 + "/" + S.GamePl2 + " W (0 = leave)");
+            Say("Game profile: " + exe);
+            Changed();
+        }
+
+        void GameEnd() {
+            // 1. the mode the game replaced, unless the owner picked one meanwhile (SetMode cleared it)
+            string exe = gameExe;
+            bool applied = gameApplied;
+            gameExe = null;
+            gameApplied = false;
+            int before = gameModeBefore;
+            gameModeBefore = -1;
+            if (before >= 0 && P.HasUnleash) {
+                NoteUnleash(gameUnleashBefore);
+                S.Modes[2].TdpOffset = gamePerfOffsetBefore;
+            }
+            S.SavedUnleash = -1;
+            S.SavedPerfOffset = -1;
+            if (before >= 0 && ecoForcedByBattery) {
+                modeBeforeBattery = before;
+                S.SavedModeOverride = before;
+            }
+            else if (before >= 0) {
+                gameSwitching = true;
+                try {
+                    SetMode(before, false);
+                }
+                finally {
+                    gameSwitching = false;
+                }
+                S.SavedModeOverride = -1;
+                S.Save();
+            }
+
+            // 2. limits: the game's are off; a mode write above already restored the firmware default, else this writes the mode again
+            if (applied) {
+                lock (applySync) ApplyTuningCore(false);
+            }
+            Log.Write("game profile: " + exe + " gone; " + (before >= 0 ? ModeName + " mode back" : "mode left as it is"));
+            Say("Game profile off");
+            Changed();
+        }
+
+        int BoostFor(int mode) {
+            return mode == 0 ? S.BoostEco : mode == 1 ? S.BoostBalanced : S.BoostPerf;
+        }
+
+        /// <summary>This mode's processor boost mode on the active scheme, AC and DC; leave puts back what was found.
+        /// Runs powercfg, so only on a mode change or a key, never on the heartbeat. Caller holds applySync.</summary>
+        void ApplyBoost() {
+            // 1. what is there now; the first read is kept for leave and for the exit
+            int want = BoostFor(ModeIndex);
+            if (BoostRead == null || BoostWrite == null || Simulated || ReadOnly || (want < 0 && !boostSent)) {
+                return;
+            }
+            int ac, dc;
+            if (!BoostRead(out ac, out dc)) {
+                TuneDone("boost mode", "", "powercfg could not read PERFBOOSTMODE");
+                return;
+            }
+            if (boostStart == null) {
+                boostStart = new int[] { ac, dc };
+                Log.Write("boost mode before Ohman: AC " + Word(BoostWords, ac) + ", DC " + Word(BoostWords, dc));
+            }
+
+            // 2. write only a difference
+            int wantAc = want >= 0 ? want : boostStart[0], wantDc = want >= 0 ? want : boostStart[1];
+            if ((ac == wantAc && dc == wantDc) || !TuneDue("boost mode")) {
+                return;
+            }
+            string why = BoostWrite(wantAc, wantDc);
+            if (why == null) {
+                boostSent = want >= 0;
+            }
+            TuneDone("boost mode", "AC " + Word(BoostWords, wantAc) + ", DC " + Word(BoostWords, wantDc) + (want < 0 ? " (restored)" : " (" + ModeName + ")"), why);
+        }
+
+        /// <summary>Exit: the boost mode as found, when Ohman changed it.</summary>
+        void RestoreBoost() {
+            if (boostStart == null || BoostWrite == null || BoostRead == null || Simulated) {
+                return;
+            }
+            try {
+                int ac, dc;
+                if (BoostRead(out ac, out dc) && ac == boostStart[0] && dc == boostStart[1]) {
+                    return;
+                }
+                string why = BoostWrite(boostStart[0], boostStart[1]);
+                Log.Write(why == null ? "boost mode put back to AC " + Word(BoostWords, boostStart[0]) + ", DC " + Word(BoostWords, boostStart[1]) : "boost mode on exit: " + why);
+            }
+            catch (Exception ex) {
+                Log.Write("boost mode on exit: " + ex.Message);
+            }
+        }
+
+        /// <summary>CpuTccOffset into 0x1A2; -1 after a write puts back the value found. The exit restore is Cpu.RestoreTuning.</summary>
+        void ApplyTccOffset() {
+            if (Cpu == null || ReadOnly || (S.CpuTccOffset < 0 && !tccSent) || Cpu.TccRefusal != null) {
+                return;
+            }
+            int now = Cpu.GetTccOffset();
+            if (tccStart < 0) {
+                tccStart = now;
+            }
+            int want = S.CpuTccOffset >= 0 ? S.CpuTccOffset : tccStart;
+            if (want < 0 || now == want || !TuneDue("TCC offset")) {
+                return;
+            }
+            string why = Cpu.SetTccOffset(want);
+            if (why == null) {
+                tccSent = S.CpuTccOffset >= 0;
+            }
+            TuneDone("TCC offset", want + " C below TjMax" + (S.CpuTccOffset < 0 ? " (restored)" : ""), why);
         }
         // The failure follows the GPU, not the board: 8D2F fails 0x21 in iGPU-only mode and answers it in Hybrid (#81).
         // Five tries was under four minutes of a desktop with the dGPU asleep (#91): the game started later and nothing
@@ -1787,6 +2776,7 @@ namespace Ohman {
 
         public void SetMode(int index, bool announce) {
             if (ecoForcedByBattery) { ecoForcedByBattery = false; S.SavedModeOverride = -1; }   // an explicit choice ends the battery override
+            if (gameModeBefore >= 0 && !gameSwitching) { gameModeBefore = -1; S.SavedModeOverride = -1; S.SavedUnleash = -1; S.SavedPerfOffset = -1; }   // and the game profile's way back
             SetModeCore(index, announce);
         }
         void SetModeCore(int index, bool announce) {
@@ -1797,10 +2787,11 @@ namespace Ohman {
             lock (applySync) {
                 // the mode's own profile comes with it: fans, power gain and GPU power are remembered per mode
                 ClearMaxFirst();
-                if (Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode")) { if (announce) Say(ModeName + " mode"); }
+                if (SendMode(ModeByte, FansByBios, "Set mode", false)) { if (announce) Say(ModeName + " mode"); }
                 if (!GuardActive) { ApplyFanCore(); lastFanWrite = Now; }
                 ApplyPowerCore();
                 ApplyGpuCore();
+                ApplyBoost();
                 if (S.SyncWinPower) SetWinPowerOverlay(index);
             }
             Changed();
@@ -1809,10 +2800,15 @@ namespace Ohman {
         public void SetEcoCool(bool on) {
             S.EcoCool = on;
             S.Save();
-            if (ModeIndex == 0) lock (applySync) Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");
+            if (ModeIndex == 0) lock (applySync) SendMode(ModeByte, FansByBios, "Set mode", true);
             Changed();
         }
         public void SetFan(FanMode mode, int f1, int f2, bool announce) {
+            if (mode == FanMode.Max && P.RefuseMaxFan) {
+                Log.Write("max fan refused: this board's firmware locks up on 0x27");
+                Fire(Toast, "Max fan is refused on this board (its firmware locks up on it); use Manual instead", true);
+                return;
+            }
             // Max fan is a detour, not a destination: remember what it interrupted so leaving it puts the fans
             // back under the curve the owner drew rather than handing them to the firmware's own.
             if (mode == FanMode.Max && S.Fan != FanMode.Max) { maxSince = DateTime.MinValue; fanBeforeMax = S.Fan; }   // saved with S below
@@ -1828,7 +2824,7 @@ namespace Ohman {
             if (leavingMax) lock (applySync) MaxFan(false, "Max fan off");
             // The same with the screen off, where Auto and Curve hand the fans to the firmware (OnDisplay).
             bool sent = OnBattery || ScreenOff;
-            if (sent) lock (applySync) Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");
+            if (sent) lock (applySync) SendMode(ModeByte, FansByBios, "Set mode", true);
             lock (applySync) { ApplyFanCore(sent); lastFanWrite = Now; }
             if (announce) Say(mode == FanMode.Max ? "Max fan" : mode == FanMode.Manual ? "Fans " + Rpm(S.Fan1) + " / " + Rpm(S.Fan2) : mode == FanMode.Custom ? "Fans on your curve" : "Fans auto");
             Changed();
@@ -1837,10 +2833,639 @@ namespace Ohman {
 
         public void SetTdpOffset(int off, bool announce) {
             S.TdpOffset = Math.Max(0, Math.Min(MaxOffset, off));
+            if (ModeIndex == 2 && gameModeBefore >= 0) { gamePerfOffsetBefore = S.TdpOffset; S.SavedPerfOffset = S.TdpOffset; }   // the owner's own gain during a game is the base
             S.Save();
             lock (applySync) ApplyPowerCore();
             if (announce) Say("Power gain +" + S.TdpOffset + " W · " + CurrentTdp + " W budget");
             Changed();
+        }
+
+        // ---------- OGH parity: names, keys and state for the command pipe ----------
+        internal static readonly string[] ModeKeys = { "eco", "balanced", "performance", "unleash" };
+        static readonly string[] FanKeys = { "auto", "max", "manual", "curve" };
+        internal static readonly string[] SourceKeys = { "cpu", "gpu", "max" };
+        internal static readonly string[] BoostWords = { "disabled", "enabled", "aggressive", "efficient" };   // PERFBOOSTMODE 0..3
+        static readonly string[] ApplyKeys = { "Mode", "PerfUnleash", "TdpOffset", "Fan", "FanLevels", "SystemFanPct", "FanCurve", "CurveSource",
+            "CpuPl1", "CpuPl2", "CpuPl4", "CpuIccMax", "SurfaceTempC", "BatteryMinPct", "LoadLine", "CpuRatioP", "CpuRatioE",
+            "CpuVoltOffsetMv", "GpuCoreOffsetMhz", "GpuMemOffsetMhz",
+            "GameMode", "GameCurve", "GamePl1", "GamePl2", "GameExtra", "BatteryHz", "AcHz", "CurveHysteresisC",
+            "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset" };
+        static readonly string[] TuningKeys = { "PerfUnleash", "CpuPl1", "CpuPl2", "CpuPl4", "CpuIccMax", "SurfaceTempC", "BatteryMinPct",
+            "LoadLine", "CpuRatioP", "CpuRatioE", "CpuVoltOffsetMv", "GpuCoreOffsetMhz", "GpuMemOffsetMhz", "GamePl1", "GamePl2" };
+        static readonly string[] ExtraKeys = { "GameMode", "GameCurve", "GamePl1", "GamePl2", "GameExtra", "BatteryHz", "AcHz",
+            "CurveHysteresisC", "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset" };
+        static readonly string[] ReadOnlyKeys = { "Board", "TdpBudget", "MaxOffset", "ClipPl1", "Game", "WinGameMode", "VoltageSupported" };
+
+        /// <summary>words[i], or "leave" for -1.</summary>
+        internal static string Word(
+            string[] words,
+            int i
+        ) {
+            return i >= 0 && i < words.Length ? words[i] : "leave";
+        }
+
+        int perfOffsetBeforeUnleash = -1;
+
+        /// <summary>Unleash on or off for Performance; on lifts Performance's power gain to Unleash's +30 W, off puts it back.</summary>
+        void NoteUnleash(bool on) {
+            if (S.PerfUnleash == on) {
+                return;
+            }
+            S.PerfUnleash = on;
+            if (on && S.Modes[2].TdpOffset < OghLimits.UnleashOffset) {
+                perfOffsetBeforeUnleash = S.Modes[2].TdpOffset;
+                S.Modes[2].TdpOffset = OghLimits.UnleashOffset;
+            }
+            // off: the gain from before the raise, or (raised in an earlier session) Performance's own maximum
+            if (!on && perfOffsetBeforeUnleash >= 0) {
+                S.Modes[2].TdpOffset = perfOffsetBeforeUnleash;
+            }
+            else if (!on && S.Modes[2].TdpOffset > P.TdpGainMax) {
+                S.Modes[2].TdpOffset = P.TdpGainMax;
+            }
+            if (!on) {
+                perfOffsetBeforeUnleash = -1;
+            }
+            Log.Write("unleash " + (on ? "on" : "off") + " for Performance");
+        }
+
+        /// <summary>eco, balanced, performance, or unleash where the board offers it.</summary>
+        public bool SetModeByName(string name) {
+            int i = Array.IndexOf(ModeKeys, (name ?? "").Trim().ToLowerInvariant());
+            if (i < 0 || (i == 3 && !P.HasUnleash) || ReadOnly) {
+                return false;
+            }
+            if (i == 3) {
+                NoteUnleash(true);
+            }
+            else if (i == 2 && P.HasUnleash) {
+                NoteUnleash(false);
+            }
+            SetMode(Math.Min(2, i), false);
+            return true;
+        }
+
+        /// <summary>One setting by name, checked against OGH's bounds: "ok" or "rejected: why".</summary>
+        public string ApplyKey(
+            string key,
+            string value
+        ) {
+            // 1. known key, value in bounds
+            string k = null;
+            foreach (string known in ApplyKeys) {
+                if (string.Equals(known, (key ?? "").Trim(), StringComparison.OrdinalIgnoreCase)) k = known;
+            }
+            string v = (value ?? "").Trim();
+            string why;
+            if (ReadOnly) {
+                why = "this board is read-only (not supported)";
+            }
+            else if (k == null) {
+                why = "unknown key '" + key + "'";
+            }
+            else {
+                why = CheckKey(k, v);
+            }
+            if (why != null) {
+                Log.Write("command: " + key + "=" + value + " rejected: " + why);
+                return "rejected: " + why;
+            }
+
+            // 2. the setter that owns it
+            int n;
+            Settings.TryInt(v, out n);
+            Log.Write("command: " + k + "=" + v);
+            if (k == "Mode") {
+                SetModeByName(v);
+            }
+            else if (k == "PerfUnleash") {
+                NoteUnleash(bool.Parse(v));
+                SetMode(ModeIndex, false);
+            }
+            else if (k == "TdpOffset") {
+                SetTdpOffset(n, false);
+            }
+            else if (k == "Fan") {
+                SetFan(FanOf(v), S.Fan1, S.Fan2, false);
+            }
+            else if (k == "FanLevels") {
+                int[] levels = ParseLevels(v);
+                SetFan(FanMode.Manual, levels[0], levels[1], false);
+            }
+            else if (k == "SystemFanPct" && n < 0) {
+                S.SystemFanPct = -1;
+                S.Save();
+                Changed();
+            }
+            else if (k == "SystemFanPct") {
+                // OGH: level = pct of the span from its 2900 rpm floor to the top
+                int low = Math.Min(OghLimits.FanMinLevel, P.Curve.Ceiling);
+                int level = (int)Math.Round(low + n * (P.Curve.Ceiling - low) / 100.0);
+                S.SystemFanPct = n;
+                SetFan(FanMode.Manual, level, level, false);
+            }
+            else if (k == "FanCurve") {
+                S.Cur.CurveLinked = true;
+                SetCurve(ParseFanCurve(v), false);
+                SetFan(FanMode.Custom, S.Fan1, S.Fan2, false);
+            }
+            else if (k == "CurveSource") {
+                S.Cur.CurveSource = Array.IndexOf(SourceKeys, v.ToLowerInvariant());
+                S.Save();
+                Changed();
+            }
+            else if (Array.IndexOf(ExtraKeys, k) >= 0) {
+                S.Apply(k, v);
+                S.Save();
+                tuneFails.Clear();
+                ApplyExtraKey(k);
+                Changed();
+            }
+            else {
+                S.Apply(k, v);
+                S.Save();
+                tuneFails.Clear();
+                lock (applySync) ApplyTuningCore(false);
+                Changed();
+            }
+
+            // 3. a voltage write that did not read back marks the CPU; the key is refused from then on
+            if (k == "CpuVoltOffsetMv" && Cpu != null && Cpu.VoltUnsupported) {
+                S.CpuVoltOffsetMv = 0;
+                S.Save();
+                Log.Write("command: CpuVoltOffsetMv refused: the CPU did not keep the voltage offset");
+                return "rejected: voltage offset is unsupported on this CPU (the write did not read back; undervolt protection?); nothing kept";
+            }
+            if (k == "CpuTccOffset" && Cpu != null && Cpu.TccRefusal != null) {
+                S.CpuTccOffset = -1;
+                S.Save();
+                Log.Write("command: CpuTccOffset refused: " + Cpu.TccRefusal);
+                return "rejected: " + Cpu.TccRefusal + "; nothing kept";
+            }
+            return "ok";
+        }
+
+        /// <summary>The extra key's own apply: refresh rate, boost mode, TCC offset or the game limits.</summary>
+        void ApplyExtraKey(string k) {
+            if (k == "BatteryHz" || k == "AcHz") {
+                ApplyRefreshRate(OnBattery);
+                return;
+            }
+            lock (applySync) {
+                if (k.StartsWith("Boost", StringComparison.Ordinal)) ApplyBoost();
+                else if (k == "CpuTccOffset") ApplyTccOffset();
+                else if (k == "GamePl1" || k == "GamePl2") ApplyTuningCore(false);
+            }
+        }
+
+        /// <summary>Null when value fits key, else why not.</summary>
+        string CheckKey(
+            string k,
+            string v
+        ) {
+            // 1. what this board offers
+            int n;
+            bool b;
+            string lower = v.ToLowerInvariant();
+            if (Array.IndexOf(TuningKeys, k) >= 0 && !P.OghTuning) {
+                return k + " is not offered on this board";
+            }
+            bool needsCpu = k == "CpuIccMax" || k == "CpuVoltOffsetMv" || k == "CpuRatioP" || k == "CpuRatioE" || k == "CpuTccOffset";
+            if (needsCpu && Cpu == null) {
+                return k + " needs the driver, which is not loaded (" + DriverWhy + ")";
+            }
+            if (k == "CpuVoltOffsetMv" && Cpu.VoltUnsupported) {
+                return "voltage offset is unsupported on this CPU (an earlier write did not read back; undervolt protection?)";
+            }
+            if (k == "CpuTccOffset" && Cpu.TccRefusal != null) {
+                return "unsupported: " + Cpu.TccRefusal;
+            }
+            if (Array.IndexOf(ExtraKeys, k) >= 0) {
+                return CheckExtra(k, v);
+            }
+
+            // 2. words
+            if (k == "Mode" && (Array.IndexOf(ModeKeys, lower) < 0 || (lower == "unleash" && !P.HasUnleash))) {
+                return "mode '" + v + "' is not one of eco, balanced, performance" + (P.HasUnleash ? ", unleash" : "");
+            }
+            if (k == "Mode") {
+                return null;
+            }
+            if (k == "PerfUnleash" && !bool.TryParse(v, out b)) {
+                return "'" + v + "' is not true or false";
+            }
+            if (k == "PerfUnleash") {
+                return null;
+            }
+            if (k == "Fan" && Array.IndexOf(FanKeys, lower) < 0) {
+                return "fan '" + v + "' is not one of auto, manual, curve, max";
+            }
+            if (k == "Fan" && lower == "max" && P.RefuseMaxFan) {
+                return "max fan is refused on this board (its firmware locks up on 0x27); use manual";
+            }
+            if (k == "Fan") {
+                return null;
+            }
+            if (k == "FanLevels") {
+                return CheckLevels(v);
+            }
+            if (k == "FanCurve" && ParseFanCurve(v) == null) {
+                return "curve '" + v + "' is not rising T:L pairs (T 0..110 C, L 0.." + P.Curve.Ceiling + ")";
+            }
+            if (k == "FanCurve") {
+                return null;
+            }
+            if (k == "CurveSource" && Array.IndexOf(SourceKeys, lower) < 0) {
+                return "curve source '" + v + "' is not one of cpu, gpu, max";
+            }
+            if (k == "CurveSource") {
+                return null;
+            }
+            if (k == "CpuRatioP" || k == "CpuRatioE") {
+                return CheckRatios(v, k == "CpuRatioE");
+            }
+
+            // 3. numbers; 0 switches the optional ones off
+            if (!Settings.TryInt(v, out n)) {
+                return "'" + v + "' is not a number";
+            }
+            bool off = n == 0 && (k == "CpuIccMax" || k == "SurfaceTempC" || k == "BatteryMinPct" || k == "LoadLine");
+            if (off) {
+                return null;
+            }
+            if (k == "TdpOffset") {
+                return Range(n, 0, MaxOffset, " W");
+            }
+            if (k == "SystemFanPct") {
+                return n == -1 ? null : Range(n, 0, 100, "%");
+            }
+            if (k == "CpuPl1") {
+                return Range(n, OghLimits.Pl1Min, OghLimits.Pl1Max, " W");
+            }
+            if (k == "CpuPl2") {
+                return Range(n, OghLimits.Pl2Min, OghLimits.Pl2Max, " W");
+            }
+            if (k == "CpuPl4") {
+                return Range(n, OghLimits.Pl4Min, OghLimits.Pl4Max, " W");
+            }
+            if (k == "CpuIccMax") {
+                return Range(n, OghLimits.IccMin, OghLimits.IccMax, " A");
+            }
+            if (k == "SurfaceTempC") {
+                return Range(n, OghLimits.SurfaceMin, OghLimits.SurfaceMax, " C");
+            }
+            if (k == "BatteryMinPct") {
+                return Range(n, OghLimits.BatteryMin, OghLimits.BatteryMax, "%");
+            }
+            if (k == "LoadLine") {
+                return Range(n, OghLimits.LoadLineMin, OghLimits.LoadLineMax, "");
+            }
+            if (k == "CpuVoltOffsetMv") {
+                return Range(n, OghLimits.VoltMinMv, OghLimits.VoltMaxMv, " mV");
+            }
+            if (k == "GpuCoreOffsetMhz") {
+                return Range(n, 0, OghLimits.GpuCoreMax, " MHz");
+            }
+            return Range(n, 0, OghLimits.GpuMemMax, " MHz");
+        }
+
+        /// <summary>Null when value fits the extra key, else why not.</summary>
+        string CheckExtra(
+            string k,
+            string v
+        ) {
+            // 1. words
+            string lower = v.ToLowerInvariant();
+            int n;
+            bool boost = k == "BoostPerf" || k == "BoostBalanced" || k == "BoostEco";
+            if (k == "GameMode" && lower.Length > 0 && lower != "off" && (Array.IndexOf(ModeKeys, lower) < 0 || (lower == "unleash" && !P.HasUnleash))) {
+                return "game mode '" + v + "' is not one of off, eco, balanced, performance" + (P.HasUnleash ? ", unleash" : "");
+            }
+            if (k == "GameCurve" && lower != "leave" && Array.IndexOf(SourceKeys, lower) < 0) {
+                return "game curve '" + v + "' is not one of leave, cpu, gpu, max";
+            }
+            if (k == "GameExtra" && v.Length > 400) {
+                return "game list is " + v.Length + " characters; at most 400";
+            }
+            if (k == "GameExtra" && v.IndexOfAny("\\/:*?\"<>|=".ToCharArray()) >= 0) {
+                return "game list '" + v + "' holds a character an exe name cannot (\\ / : * ? \" < > | =)";
+            }
+            if (boost && lower != "leave" && Array.IndexOf(BoostWords, lower) < 0) {
+                return "boost mode '" + v + "' is not one of leave, disabled, enabled, efficient, aggressive";
+            }
+            if (k == "GameMode" || k == "GameCurve" || k == "GameExtra" || boost) {
+                return null;
+            }
+
+            // 2. numbers; 0 (or -1 for the TCC offset) leaves the setting alone
+            if (!Settings.TryInt(v, out n)) {
+                return "'" + v + "' is not a number";
+            }
+            if (k == "GamePl1") {
+                return n == 0 ? null : Range(n, OghLimits.Pl1Min, OghLimits.Pl1Max, " W");
+            }
+            if (k == "GamePl2") {
+                return n == 0 ? null : Range(n, OghLimits.Pl2Min, OghLimits.Pl2Max, " W");
+            }
+            if (k == "BatteryHz" || k == "AcHz") {
+                return n == 0 ? null : Range(n, 40, 500, " Hz");
+            }
+            if (k == "CurveHysteresisC") {
+                return Range(n, 0, 8, " C");
+            }
+            return n == -1 ? null : Range(n, 0, 20, " C");
+        }
+
+        static string Range(
+            int n,
+            int lo,
+            int hi,
+            string unit
+        ) {
+            if (n >= lo && n <= hi) {
+                return null;
+            }
+            return n + unit + " is outside " + lo + ".." + hi + unit;
+        }
+
+        static FanMode FanOf(string v) {
+            return (FanMode)Math.Max(0, Array.IndexOf(FanKeys, v.ToLowerInvariant()));
+        }
+
+        /// <summary>"L1,L2" or "L1 L2", or null.</summary>
+        static int[] ParseLevels(string v) {
+            string[] parts = v.Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            int[] levels = new int[2];
+            if (parts.Length != 2 || !Settings.TryInt(parts[0], out levels[0]) || !Settings.TryInt(parts[1], out levels[1])) {
+                return null;
+            }
+            return levels;
+        }
+
+        string CheckLevels(string v) {
+            int[] levels = ParseLevels(v);
+            if (levels == null) {
+                return "levels '" + v + "' are not two numbers L1,L2";
+            }
+            string why = Range(levels[0], 0, P.Curve.Ceiling, "");
+            if (why != null) {
+                return why;
+            }
+            return Range(levels[1], 0, P.Curve.Ceiling, "");
+        }
+
+        /// <summary>"T:L,T:L,..." with rising T, sampled at CurveTemps; null when malformed or out of bounds.</summary>
+        int[] ParseFanCurve(string v) {
+            string[] parts = v.Split(new char[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            List<int[]> points = new List<int[]>();
+            foreach (string part in parts) {
+                string[] pair = part.Split(':');
+                int t, level;
+                if (pair.Length != 2 || !Settings.TryInt(pair[0], out t) || !Settings.TryInt(pair[1], out level)) {
+                    return null;
+                }
+                bool rising = points.Count == 0 || t > points[points.Count - 1][0];
+                if (t < 0 || t > 110 || level < 0 || level > P.Curve.Ceiling || !rising) {
+                    return null;
+                }
+                points.Add(new int[] { t, level });
+            }
+            if (points.Count == 0) {
+                return null;
+            }
+            int[] levels = new int[CurveTemps.Length];
+            for (int i = 0; i < levels.Length; i++) {
+                levels[i] = CurveAt(points, CurveTemps[i]);
+            }
+            return levels;
+        }
+
+        static int CurveAt(
+            List<int[]> points,
+            int t
+        ) {
+            if (t <= points[0][0]) {
+                return points[0][1];
+            }
+            for (int i = 1; i < points.Count; i++) {
+                int[] a = points[i - 1], z = points[i];
+                if (t <= z[0]) {
+                    return (int)Math.Round(a[1] + (z[1] - a[1]) * (t - a[0]) / (double)(z[0] - a[0]));
+                }
+            }
+            return points[points.Count - 1][1];
+        }
+
+        string CheckRatios(
+            string v,
+            bool eCores
+        ) {
+            if (v.Length == 0) {
+                return null;
+            }
+            byte[] want = ParseRatios(v);
+            if (want == null) {
+                return "ratios '" + v + "' are not 8 comma-separated values 0..255";
+            }
+            byte[] start = Cpu.StartupRatios(eCores);
+            for (int i = 0; start != null && i < 8 && i < start.Length; i++) {
+                if (want[i] > start[i]) {
+                    return "ratio " + want[i] + " in group " + i + " is above the startup value " + start[i];
+                }
+            }
+            return null;
+        }
+
+        /// <summary>Every setting the pipe can set, as key=value lines.</summary>
+        public string StateText() {
+            StringBuilder sb = new StringBuilder();
+            int[] curve = S.Cur.CurveLevels ?? new int[0];
+            string[] points = new string[Math.Min(curve.Length, CurveTemps.Length)];
+            for (int i = 0; i < points.Length; i++) {
+                points[i] = CurveTemps[i] + ":" + curve[i];
+            }
+            Kv(sb, "Board", Board);
+            Kv(sb, "Mode", Unleashed ? "unleash" : ModeKeys[ModeIndex]);
+            Kv(sb, "PerfUnleash", S.PerfUnleash);
+            Kv(sb, "TdpOffset", S.TdpOffset);
+            Kv(sb, "TdpBudget", CurrentTdp);
+            Kv(sb, "MaxOffset", MaxOffset);
+            Kv(sb, "Fan", FanKeys[(int)S.Fan]);
+            Kv(sb, "FanLevels", S.Fan1 + "," + S.Fan2);
+            Kv(sb, "SystemFanPct", S.SystemFanPct);
+            Kv(sb, "FanCurve", string.Join(",", points));
+            Kv(sb, "CurveSource", SourceKeys[Settings.Bound(S.Cur.CurveSource, 0, 2)]);
+            Kv(sb, "CpuPl1", S.CpuPl1);
+            Kv(sb, "CpuPl2", S.CpuPl2);
+            Kv(sb, "CpuPl4", S.CpuPl4);
+            Kv(sb, "CpuIccMax", S.CpuIccMax);
+            Kv(sb, "SurfaceTempC", S.SurfaceTempC);
+            Kv(sb, "BatteryMinPct", S.BatteryMinPct);
+            Kv(sb, "LoadLine", S.LoadLine);
+            Kv(sb, "CpuRatioP", S.CpuRatioP);
+            Kv(sb, "CpuRatioE", S.CpuRatioE);
+            Kv(sb, "CpuVoltOffsetMv", S.CpuVoltOffsetMv);
+            Kv(sb, "GpuCoreOffsetMhz", S.GpuCoreOffsetMhz);
+            Kv(sb, "GpuMemOffsetMhz", S.GpuMemOffsetMhz);
+            Kv(sb, "ClipPl1", clip.Pl1);
+            Kv(sb, "GameMode", S.GameMode.Length > 0 ? S.GameMode : "off");
+            Kv(sb, "GameCurve", Word(SourceKeys, S.GameCurveSource));
+            Kv(sb, "GamePl1", S.GamePl1);
+            Kv(sb, "GamePl2", S.GamePl2);
+            Kv(sb, "GameExtra", S.GameExtra);
+            Kv(sb, "BatteryHz", S.BatteryHz);
+            Kv(sb, "AcHz", S.AcHz);
+            Kv(sb, "CurveHysteresisC", S.CurveHysteresisC);
+            Kv(sb, "BoostPerf", Word(BoostWords, S.BoostPerf));
+            Kv(sb, "BoostBalanced", Word(BoostWords, S.BoostBalanced));
+            Kv(sb, "BoostEco", Word(BoostWords, S.BoostEco));
+            if (Cpu != null && Cpu.TccRefusal != null) {
+                Kv(sb, "CpuTccOffset", "unsupported");
+            }
+            else {
+                Kv(sb, "CpuTccOffset", S.CpuTccOffset);
+            }
+            Kv(sb, "Game", gameExe ?? "none");
+            int winGame = GameModeRead == null ? -2 : GameModeRead();
+            Kv(sb, "WinGameMode", winGame == -2 ? "unknown" : winGame == 1 ? "on" : winGame == 0 ? "off" : "on (default)");
+            Kv(sb, "VoltageSupported", Cpu == null ? "unknown" : (!Cpu.VoltUnsupported).ToString());
+            return sb.ToString();
+        }
+
+        /// <summary>Every key with type, bounds, default, current value and whether this board offers it:
+        /// rows of { key, type, bounds, default, current, offered }.</summary>
+        public List<string[]> KeyCatalog() {
+            // 1. current values from the state lines
+            Dictionary<string, string> now = new Dictionary<string, string>();
+            foreach (string line in StateText().Split('\n')) {
+                int eq = line.IndexOf('=');
+                if (eq > 0) now[line.Substring(0, eq)] = line.Substring(eq + 1);
+            }
+
+            // 2. settable keys, then the read-only ones
+            List<string[]> rows = new List<string[]>();
+            foreach (string k in ApplyKeys) {
+                string[] info = KeyInfo(k);
+                bool needsCpu = k == "CpuIccMax" || k == "CpuVoltOffsetMv" || k == "CpuRatioP" || k == "CpuRatioE" || k == "CpuTccOffset";
+                bool offered = !ReadOnly && !(Array.IndexOf(TuningKeys, k) >= 0 && !P.OghTuning) && !(needsCpu && Cpu == null)
+                    && !(k == "CpuTccOffset" && Cpu != null && Cpu.TccRefusal != null)
+                    && !(k.StartsWith("Boost", StringComparison.Ordinal) && BoostWrite == null) && !(k.StartsWith("Game", StringComparison.Ordinal) && GameScan == null);
+                string cur;
+                now.TryGetValue(k, out cur);
+                rows.Add(new string[] { k, info[0], info[1], info[2], cur ?? "", offered ? "yes" : "no" });
+            }
+            foreach (string k in ReadOnlyKeys) {
+                string cur;
+                now.TryGetValue(k, out cur);
+                rows.Add(new string[] { k, "read-only", "", "", cur ?? "", "yes" });
+            }
+            return rows;
+        }
+
+        /// <summary>{ type, bounds, default } of a settable key.</summary>
+        string[] KeyInfo(string k) {
+            string modes = "eco|balanced|performance" + (P.HasUnleash ? "|unleash" : "");
+            string level = "0.." + P.Curve.Ceiling;
+            if (k == "Mode") return new string[] { "word", modes, "balanced" };
+            if (k == "PerfUnleash") return new string[] { "bool", "true|false", "False" };
+            if (k == "TdpOffset") return new string[] { "int W", "0.." + MaxOffset, "per mode" };
+            if (k == "Fan") return new string[] { "word", P.RefuseMaxFan ? "auto|manual|curve" : "auto|manual|curve|max", "auto" };
+            if (k == "FanLevels") return new string[] { "L1,L2", level + " each", "per mode" };
+            if (k == "SystemFanPct") return new string[] { "int %", "-1 (unset) or 0..100", "-1 (unset)" };
+            if (k == "FanCurve") return new string[] { "T:L,...", "T 0..110 rising, L " + level, "board curve" };
+            if (k == "CurveSource") return new string[] { "word", "cpu|gpu|max", "max" };
+            if (k == "CpuPl1") return new string[] { "int W", OghLimits.Pl1Min + ".." + OghLimits.Pl1Max, "90" };
+            if (k == "CpuPl2") return new string[] { "int W", OghLimits.Pl2Min + ".." + OghLimits.Pl2Max, "130" };
+            if (k == "CpuPl4") return new string[] { "int W", OghLimits.Pl4Min + ".." + OghLimits.Pl4Max, "180" };
+            if (k == "CpuIccMax") return new string[] { "int A", "0 (off) or " + OghLimits.IccMin + ".." + OghLimits.IccMax, "0" };
+            if (k == "SurfaceTempC") return new string[] { "int C", "0 (off) or " + OghLimits.SurfaceMin + ".." + OghLimits.SurfaceMax, "0" };
+            if (k == "BatteryMinPct") return new string[] { "int %", "0 (off) or " + OghLimits.BatteryMin + ".." + OghLimits.BatteryMax, "0" };
+            if (k == "LoadLine") return new string[] { "int", "0 (off) or " + OghLimits.LoadLineMin + ".." + OghLimits.LoadLineMax, "-1 (leave)" };
+            if (k == "CpuRatioP" || k == "CpuRatioE") return new string[] { "8 ratios", "0..startup value each, empty = leave", "" };
+            if (k == "CpuVoltOffsetMv") return new string[] { "int mV", OghLimits.VoltMinMv + ".." + OghLimits.VoltMaxMv + " (undervolt only)", "0" };
+            if (k == "GpuCoreOffsetMhz") return new string[] { "int MHz", "0.." + OghLimits.GpuCoreMax, "0" };
+            if (k == "GpuMemOffsetMhz") return new string[] { "int MHz", "0.." + OghLimits.GpuMemMax, "0" };
+            if (k == "GameMode") return new string[] { "word", "off|" + modes, "off" };
+            if (k == "GameCurve") return new string[] { "word", "leave|cpu|gpu|max", "leave" };
+            if (k == "GamePl1") return new string[] { "int W", "0 (leave) or " + OghLimits.Pl1Min + ".." + OghLimits.Pl1Max, "0" };
+            if (k == "GamePl2") return new string[] { "int W", "0 (leave) or " + OghLimits.Pl2Min + ".." + OghLimits.Pl2Max, "0" };
+            if (k == "GameExtra") return new string[] { "exe list", "names split by ; or , (400 chars)", "" };
+            if (k == "BatteryHz" || k == "AcHz") return new string[] { "int Hz", "0 (leave) or 40..500", "0" };
+            if (k == "CurveHysteresisC") return new string[] { "int C", "0..8 (4 recommended)", "0" };
+            if (k.StartsWith("Boost", StringComparison.Ordinal)) return new string[] { "word", "leave|disabled|enabled|efficient|aggressive", "leave" };
+            if (Cpu != null && Cpu.TccRefusal != null) return new string[] { "int C", "unsupported: " + Cpu.TccRefusal, "-1" };
+            return new string[] { "int C", "-1 (leave) or 0..20 below TjMax", "-1" };
+        }
+
+        /// <summary>What the hardware holds now, read back where it can be read.</summary>
+        public string Readback() {
+            StringBuilder sb = new StringBuilder();
+            lock (applySync) {
+                // 1. sent only: the firmware has no read for these
+                Kv(sb, "ModeByte", "0x" + ModeByte.ToString("X2") + " (as sent)");
+                Kv(sb, "Tdp", CurrentTdp + " W (as sent)");
+
+                // 2. CPU registers, BIOS reads, GPU offsets
+                ReadbackCpu(sb);
+                Kv(sb, "LoadLine", HwRead("LoadLine"));
+                Kv(sb, "IrTemp", HwRead("IrTemp"));
+                Kv(sb, "FanLevels", HwRead("FanLevels"));
+                int core, mem;
+                if (GpuOcRead == null || Hw.IsDemo) {
+                    Kv(sb, "GpuOffsets", "not offered");
+                }
+                else if (GpuOcRead(out core, out mem)) {
+                    Kv(sb, "GpuOffsets", "+" + core + "/+" + mem + " MHz");
+                }
+                else {
+                    Kv(sb, "GpuOffsets", "unread");
+                }
+            }
+            return sb.ToString();
+        }
+
+        void ReadbackCpu(StringBuilder sb) {
+            if (Cpu == null) {
+                Kv(sb, "Cpu", "no driver (" + DriverWhy + ")");
+                return;
+            }
+            int pl1, pl2, pl4;
+            string why = Cpu.ReadLimits(out pl1, out pl2, out pl4);
+            int icc = Cpu.GetIccMax(), volt = Cpu.GetVoltOffset();
+            string sent = limitsSent;
+            Kv(sb, "CpuLimits", sent == null ? "firmware default for mode 0x" + ModeByte.ToString("X2") + " (no 0x29 since the last mode write)" : sent + " W (sent by 0x29 after the last mode write; the firmware keeps them outside 0x610)");
+            Kv(sb, "CpuLimits0x610", why == null ? pl1 + "/" + pl2 + "/" + pl4 + " W (MSR copy, not the limit in force)" : "unread (" + why + ")");
+            Kv(sb, "CpuIccMax", icc < 0 ? "unread" : icc + " A");
+            Kv(sb, "CpuVoltOffsetMv", volt == int.MinValue ? "unread" : volt.ToString(CultureInfo.InvariantCulture));
+            Kv(sb, "CpuRatioP", JoinRatios(Cpu.GetRatios(false)));
+            Kv(sb, "CpuRatioE", JoinRatios(Cpu.GetRatios(true)));
+        }
+
+        string HwRead(string what) {
+            try {
+                if (what == "LoadLine") return Hw.GetLoadLine().ToString(CultureInfo.InvariantCulture);
+                if (what == "IrTemp") return Hw.GetIrTemperature() + " C";
+                int[] f = Hw.GetFanLevels();
+                return f[0] + "," + f[1];
+            }
+            catch (Exception ex) {
+                return "unread (" + ex.Message + ")";
+            }
+        }
+
+        static string JoinRatios(byte[] ratios) {
+            if (ratios == null) {
+                return "unread";
+            }
+            return string.Join(",", Array.ConvertAll(ratios, delegate(byte x) { return x.ToString(CultureInfo.InvariantCulture); }));
+        }
+
+        static void Kv(
+            StringBuilder sb,
+            string k,
+            object v
+        ) {
+            sb.Append(k).Append('=').Append(Convert.ToString(v, CultureInfo.InvariantCulture)).Append('\n');
         }
 
         public void SetGpu(GpuLevel lvl, bool auto, bool announce) {
@@ -1922,8 +3547,8 @@ namespace Ohman {
                     if (stopping) return;               // after the exit hand-off: a mode without the BIOS byte would undo it
                     if (GuardActive) GuardFans();
                     // Read-only: no mode to pin, and Try would log the skip on every heartbeat forever (8574, #97).
-                    if (!ReadOnly) Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");   // fans are handled by FanTick; this only pins mode and power
-                    ApplyPowerCore();
+                    if (!ReadOnly) SendMode(ModeByte, FansByBios, "Set mode", false);   // fans are handled by FanTick; this only pins mode and power
+                    ApplyPowerCore(true);
                     RetryEcVerify();
                     RetryGpuProbe();
                     if (gpuWriteFailed && !GpuAsleep && GpuRetryDue) ApplyGpuCore(false);   // the current level, once the GPU can take it
@@ -2121,7 +3746,7 @@ namespace Ohman {
             lock (applySync) {
                 if (stopping) return;          // a display event queued behind the exit hand-off must not take the fans back
                 ClearMaxFirst();
-                Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");
+                SendMode(ModeByte, FansByBios, "Set mode", true);
                 if (GuardActive) GuardFans();
                 else if (on) { curLevel1 = curLevel2 = -1; AutoTick(true); lastFanWrite = Now; }   // -1: write even if the target matches the last pair
                 else ScreenOffHandoff(false);  // the mode just went out; an EC-held pair still has to be let go
@@ -2138,7 +3763,7 @@ namespace Ohman {
                 if (onBattery && !ecoForcedByBattery && ModeIndex != 0) { ecoForcedByBattery = true; modeBeforeBattery = ModeIndex; S.SavedModeOverride = modeBeforeBattery; Say("On battery → Eco"); SetModeCore(0, false); return; }
                 if (!onBattery && ecoForcedByBattery) { ecoForcedByBattery = false; S.SavedModeOverride = -1; SetModeCore(modeBeforeBattery, false); Say("Plugged in → " + ModeName); return; }
             }
-            if (changed) lock (applySync) Try(delegate { Hw.SetMode(ModeByte, FansByBios); }, "Set mode");   // re-send with the DC flag like OGH
+            if (changed) lock (applySync) SendMode(ModeByte, FansByBios, "Set mode", true);   // re-send with the DC flag like OGH
         }
 
         // ---------- OGH suppression ----------
@@ -2168,6 +3793,13 @@ namespace Ohman {
             } catch (Exception ex) { Log.Write(BiosEvents.Name + " watcher failed: " + ex.Message); }
         }
 
+        /// <summary>A key event by hand, for the scripted run.</summary>
+        public void ScriptedBiosEvent(
+            uint id,
+            uint data
+        ) {
+            if (Scripted) OnBiosEvent(id, data);
+        }
         void OnBiosEvent(uint id, uint data) {
             LastEventId = id;
             LastEventData = data;
@@ -2188,6 +3820,15 @@ namespace Ohman {
                 S.Light = data == 0 ? 0 : 1;
                 S.Save();
                 Changed();
+                return;
+            }
+            // Fn+P (hpqBEvnt 27/7) on 8D3F: OGH cycles Eco, Balanced, Performance, Unleash.
+            if (id == 27 && data == 7 && P.HasUnleash) {
+                if ((Now - lastKey).TotalMilliseconds < 400) return;
+                lastKey = Now;
+                string next = ModeKeys[((Unleashed ? 3 : ModeIndex) + 1) % ModeKeys.Length];
+                Say("Fn+P: " + next);
+                SetModeByName(next);
                 return;
             }
             if (id != KeyId || data != KeyData) return;
@@ -2224,9 +3865,11 @@ namespace Ohman {
                     S.RefreshHz = 60;
                     S.Save();
                 }
-                int want = S.LowHzOnBattery && onBattery ? Display.BatteryHz()
+                int want = onBattery && S.BatteryHz > 0 ? S.BatteryHz
+                         : !onBattery && S.AcHz > 0 ? S.AcHz
+                         : S.LowHzOnBattery && onBattery ? Display.BatteryHz()
                          : S.RefreshHz > 0 ? S.RefreshHz
-                         : S.LowHzOnBattery ? Display.HighestHz()   // we lowered it, so we put it back
+                         : S.LowHzOnBattery || S.BatteryHz > 0 ? Display.HighestHz()   // we lowered it, so we put it back
                          : 0;
                 if (want <= 0 || Display.CurrentHz() == want) { refreshTriesLeft = 0; return; }
                 if (Display.SetHz(want)) refreshTriesLeft = 0;
@@ -2504,6 +4147,8 @@ namespace Ohman {
             sb.AppendLine("driver: " + (DriverReady ? Driver.Name + " " + (Hw.IsDemo ? "simulated" : "" + DriverVersion) + " · cpu " + (Cpu != null ? Cpu.Describe : "none")
                 + " · ec " + (Ec == null ? "none" : (ecVerified ? Ec.Map.Name : "map rejected") + (Ec.Resting ? " (resting)" : "") + " · " + EcProof) : "none (" + DriverWhy + ")"));
             sb.AppendLine("last heartbeat: " + (LastHeartbeat == DateTime.MinValue ? "never" : LastHeartbeat.ToString("HH:mm:ss")) + "   last key event: " + (LastEventTime == DateTime.MinValue ? "none" : LastEventId + "/" + LastEventData + " at " + LastEventTime.ToString("HH:mm:ss")));
+            if (P.OghTuning) sb.AppendLine("tuning: unleash=" + Unleashed + " pl " + S.CpuPl1 + "/" + S.CpuPl2 + "/" + S.CpuPl4 + " icc=" + S.CpuIccMax + " surface=" + S.SurfaceTempC + " batteryMin=" + S.BatteryMinPct
+                + " loadLine=" + S.LoadLine + " volt=" + S.CpuVoltOffsetMv + " ratios P[" + S.CpuRatioP + "] E[" + S.CpuRatioE + "] gpu +" + S.GpuCoreOffsetMhz + "/+" + S.GpuMemOffsetMhz + " clip=" + clip.Pl1);
             return sb.ToString();
         }
     }

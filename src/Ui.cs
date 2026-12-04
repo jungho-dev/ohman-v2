@@ -232,6 +232,7 @@ namespace Ohman {
             BuildFans();
             BuildKeyboard();
             BuildSettings();
+            BuildTuning();
             BuildBench();
             BuildIcons();
             BuildTray();
@@ -458,7 +459,7 @@ namespace Ohman {
             toast = F<Border>("Toast");
             txtToast = F<TextBlock>("TxtToast");
             btnExit.Text = "Exit " + Program.DisplayName;
-            foreach (string n in new[] { "SecKey", "SecPower", "SecDisplay", "SecDriver", "SecApp" }) Track(n);
+            foreach (string n in new[] { "SecKey", "SecPower", "SecTuneFans", "SecTunePower", "SecTuneCpu", "SecTuneGpu", "SecTuneAuto", "SecDisplay", "SecDriver", "SecApp" }) Track(n);
         }
         /// <summary>Swap a placeholder TextBlock for the letter-spaced section label the design uses.</summary>
         void Track(string name) {
@@ -551,6 +552,7 @@ namespace Ohman {
             modeSeg.Picked += ApplyModeAsync;
             fanLinks = new LinkSeg(new[] { "Auto", "Max", "Manual" }, 18, 13, 3, new[] { "This model's own curve", "Both fans at full speed", "Your own levels or curve, on the Fans page" });
             F<Border>("FanLinksHost").Child = fanLinks;
+            if (E.P.RefuseMaxFan) fanLinks.SetEnabled(1, false, MaxFanWhy);
             fanLinks.Picked += delegate(int i) {
                 if (i == 0) Bg(delegate { E.SetFan(FanMode.Auto, E.S.Fan1, E.S.Fan2, false); });
                 else if (i == 1) Bg(delegate { E.SetFan(FanMode.Max, E.S.Fan1, E.S.Fan2, false); });
@@ -580,6 +582,7 @@ namespace Ohman {
         void BuildFans() {
             fanSeg = new Seg(Choice.Fan, new[] { "This model's own curve", "Both fans at full speed", "Your own curve, remembered per mode", "Fixed levels, held" }, null, Seg.Kind.Page);
             F<Border>("FanSegHost").Child = fanSeg;
+            if (E.P.RefuseMaxFan) fanSeg.SetEnabled(1, false, MaxFanWhy);
             fanSeg.Picked += delegate(int i) {
                 FanMode m = Choice.FanModes[i];
                 int f1 = (int)slFan1.Value, f2 = (int)slFan2.Value;
@@ -866,6 +869,403 @@ namespace Ohman {
             scroll.ScrollToVerticalOffset(at + d * 0.28);
         }
 
+        // ---------- OGH tuning: every change goes through Engine.ApplyKey, the CLI's path and rejection text ----------
+        const string MaxFanWhy = "Not on this laptop: its firmware locks up at max. Use Manual";
+        static readonly string[] SourceLabels = { "CPU", "GPU", "Hotter" };
+        static readonly string[] BoostLabels = { "Leave", "Off", "On", "Efficient", "Aggressive" };
+        static readonly string[] BoostValues = { "leave", "disabled", "enabled", "efficient", "aggressive" };
+        static readonly HashSet<string> OghOnlyKeys = new HashSet<string> { "PerfUnleash", "CpuPl1", "CpuPl2", "CpuPl4", "CpuIccMax", "SurfaceTempC", "BatteryMinPct",
+            "LoadLine", "CpuRatioP", "CpuRatioE", "CpuVoltOffsetMv", "GpuCoreOffsetMhz", "GpuMemOffsetMhz", "GamePl1", "GamePl2" };
+        static readonly HashSet<string> CpuKeys = new HashSet<string> { "CpuIccMax", "CpuVoltOffsetMv", "CpuRatioP", "CpuRatioE", "CpuTccOffset" };
+
+        /// <summary>One numeric key on a slider. The stop just under Min sends OffSend and reads OffWord ("off", "leave").</summary>
+        sealed class Knob {
+            public readonly string Key, Unit, OffWord;
+            public readonly int Min, OffSend;
+            public readonly Slider Sl;
+            public readonly TextBlock Val;
+            public Knob(
+                string key,
+                string unit,
+                string offWord,
+                int min,
+                int offSend,
+                Slider sl,
+                TextBlock val
+            ) {
+                Key = key;
+                Unit = unit;
+                OffWord = offWord;
+                Min = min;
+                OffSend = offSend;
+                Sl = sl;
+                Val = val;
+            }
+        }
+        /// <summary>One word key on a segment; Words[i] is what segment i sends.</summary>
+        sealed class Pick {
+            public readonly string Key;
+            public readonly string[] Words;
+            public readonly Seg Seg;
+            public Pick(
+                string key,
+                string[] words,
+                Seg seg
+            ) {
+                Key = key;
+                Words = words;
+                Seg = seg;
+            }
+        }
+        /// <summary>One text key; Shown is the engine's value last put in the box.</summary>
+        sealed class Entry {
+            public readonly string Key;
+            public readonly TextBox Box;
+            public readonly TextBlock Hint;
+            public string Shown = "";
+            public Entry(
+                string key,
+                TextBox box,
+                TextBlock hint
+            ) {
+                Key = key;
+                Box = box;
+                Hint = hint;
+            }
+        }
+        /// <summary>A settings row of one key: hidden, dimmed with the reason in Sub, or live.</summary>
+        sealed class TuneRow {
+            public readonly Border Row;
+            public readonly TextBlock Sub;
+            public readonly string SubText;
+            public readonly FrameworkElement Right, Below;
+            public TuneRow(
+                Border row,
+                TextBlock sub,
+                string subText,
+                FrameworkElement right,
+                FrameworkElement below
+            ) {
+                Row = row;
+                Sub = sub;
+                SubText = subText;
+                Right = right;
+                Below = below;
+            }
+        }
+        readonly List<Knob> knobs = new List<Knob>();
+        readonly List<Pick> picks = new List<Pick>();
+        readonly List<Entry> entries = new List<Entry>();
+        readonly Dictionary<string, TuneRow> tuneRows = new Dictionary<string, TuneRow>();
+        readonly List<Panel> tuneHosts = new List<Panel>();
+        ToggleButton tgUnleash;
+        TextBlock txtWinGame;
+        DispatcherTimer knobDebounce;
+        Knob knobPending;
+
+        void BuildTuning() {
+            // 1. fans and power, grouped like OGH's pages; bounds are the engine's own (OghLimits, CheckKey)
+            Panel fans = F<Panel>("TuneFans"), power = F<Panel>("TunePower"), cpu = F<Panel>("TuneCpu"), gpu = F<Panel>("TuneGpu"), auto = F<Panel>("TuneAuto");
+            tuneHosts.AddRange(new[] { fans, power, cpu, gpu, auto });
+            knobDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            knobDebounce.Tick += delegate { knobDebounce.Stop(); CommitKnob(); };
+            AddPick(fans, "CurveSource", "Curve follows", "The sensor this mode's fan curve reads", SourceLabels, Engine.SourceKeys);
+            AddKnob(fans, "CurveHysteresisC", "Curve hysteresis", "Fans step down only this far below the last rise", 1, 8, " °C", "off", 0, 1);
+            AddKnob(fans, "SystemFanPct", "System fan", "Both fans held at this speed (Manual)", 0, 100, "%", null, 0, 1);
+            tgUnleash = new ToggleButton { Style = (Style)root.FindResource("Switch") };
+            tgUnleash.Checked += delegate { if (!syncing) TuneApply("PerfUnleash", "true"); };
+            tgUnleash.Unchecked += delegate { if (!syncing) TuneApply("PerfUnleash", "false"); };
+            AddRow(power, "PerfUnleash", "Unleash", "Performance with the top power limits", tgUnleash, null);
+            AddKnob(power, "CpuPl1", "Sustained power (PL1)", null, OghLimits.Pl1Min, OghLimits.Pl1Max, " W", null, 0, 1);
+            AddKnob(power, "CpuPl2", "Boost power (PL2)", null, OghLimits.Pl2Min, OghLimits.Pl2Max, " W", null, 0, 1);
+            AddKnob(power, "CpuPl4", "Peak power (PL4)", null, OghLimits.Pl4Min, OghLimits.Pl4Max, " W", null, 0, 1);
+            AddKnob(power, "CpuIccMax", "Current limit (IccMax)", null, OghLimits.IccMin, OghLimits.IccMax, " A", "off", 0, 1);
+            AddKnob(power, "BatteryMinPct", "Battery limit", "Unleash lowers PL1 below this charge", OghLimits.BatteryMin, OghLimits.BatteryMax, "%", "off", 0, 1);
+            AddKnob(power, "SurfaceTempC", "Surface limit", "Unleash lowers PL1 above this temperature", OghLimits.SurfaceMin, OghLimits.SurfaceMax, " °C", "off", 0, 1);
+            AddKnob(power, "LoadLine", "Load line", null, OghLimits.LoadLineMin, OghLimits.LoadLineMax, "", "off", 0, 1);
+
+            // 2. CPU and GPU tuning
+            AddEntry(cpu, "CpuRatioP", "P-core ratios", "8 values, e.g. 46,46,46,46,46,46,46,46");
+            AddEntry(cpu, "CpuRatioE", "E-core ratios", "8 values, e.g. 37,37,37,37,37,37,37,37");
+            AddKnob(cpu, "CpuVoltOffsetMv", "Voltage offset", null, OghLimits.VoltMinMv, OghLimits.VoltMaxMv, " mV", null, 0, 5);
+            AddKnob(cpu, "CpuTccOffset", "Temperature target", "Degrees below TjMax", 0, 20, " °C", "leave", -1, 1);
+            AddKnob(gpu, "GpuCoreOffsetMhz", "Core clock", null, 0, OghLimits.GpuCoreMax, " MHz", null, 0, 1);
+            AddKnob(gpu, "GpuMemOffsetMhz", "Memory clock", null, 0, OghLimits.GpuMemMax, " MHz", null, 0, 1);
+
+            // 3. automation: the game profile, refresh rate per power source, processor boost per mode
+            Seg gameModes = AddPick(auto, "GameMode", "Mode in games", null, new[] { "Off", "Eco", "Balanced", "Performance", "Unleash" }, new[] { "off", "eco", "balanced", "performance", "unleash" });
+            if (!E.P.HasUnleash) gameModes.SetEnabled(4, false, "Not on this laptop");
+            AddPick(auto, "GameCurve", "Fan curve in games", null, new[] { "Leave", "CPU", "GPU", "Hotter" }, new[] { "leave", "cpu", "gpu", "max" });
+            AddKnob(auto, "GamePl1", "PL1 in games", null, OghLimits.Pl1Min, OghLimits.Pl1Max, " W", "leave", 0, 1);
+            AddKnob(auto, "GamePl2", "PL2 in games", null, OghLimits.Pl2Min, OghLimits.Pl2Max, " W", "leave", 0, 1);
+            AddEntry(auto, "GameExtra", "More games", "Exe names, e.g. mygame.exe;other.exe");
+            txtWinGame = new TextBlock { Style = (Style)root.FindResource("MonoVal") };
+            AddRow(auto, "WinGameMode", "Windows Game Mode", "", txtWinGame, null);
+            List<string> rateLabels = new List<string> { "Leave" }, rateWords = new List<string> { "0" };
+            foreach (int hz in Display.Choices()) {
+                if (hz < 40 || hz > 500) {
+                    continue;
+                }
+                rateLabels.Add(hz.ToString(CultureInfo.InvariantCulture));
+                rateWords.Add(hz.ToString(CultureInfo.InvariantCulture));
+            }
+            if (rateWords.Count > 1) {
+                rateLabels[rateLabels.Count - 1] += " Hz";
+                AddPick(auto, "AcHz", "Refresh rate on AC", null, rateLabels.ToArray(), rateWords.ToArray()).SetMono(11.5);
+                AddPick(auto, "BatteryHz", "Refresh rate on battery", null, rateLabels.ToArray(), rateWords.ToArray()).SetMono(11.5);
+            }
+            AddPick(auto, "BoostEco", "Processor boost in Eco", null, BoostLabels, BoostValues);
+            AddPick(auto, "BoostBalanced", "Processor boost in Balanced", null, BoostLabels, BoostValues);
+            AddPick(auto, "BoostPerf", "Processor boost in Performance", null, BoostLabels, BoostValues);
+        }
+
+        /// <summary>The settings row shape: title and sub on the left, an optional control on the right, an optional one below.</summary>
+        void AddRow(
+            Panel host,
+            string key,
+            string title,
+            string sub,
+            FrameworkElement right,
+            FrameworkElement below
+        ) {
+            Grid grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            StackPanel text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0) };
+            text.Children.Add(new TextBlock { Text = title, Style = (Style)root.FindResource("Row") });
+            TextBlock subText = new TextBlock { Style = (Style)root.FindResource("RowSub") };
+            text.Children.Add(subText);
+            grid.Children.Add(text);
+            if (right != null) {
+                Grid.SetColumn(right, 1);
+                right.VerticalAlignment = VerticalAlignment.Center;
+                grid.Children.Add(right);
+            }
+            if (below != null) {
+                Grid.SetRow(below, 1);
+                Grid.SetColumnSpan(below, 2);
+                below.Margin = new Thickness(0, 10, 0, 0);
+                grid.Children.Add(below);
+            }
+            Border row = new Border { BorderBrush = (Brush)root.FindResource("Line2"), BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 14, 0, 14), Child = grid };
+            host.Children.Add(row);
+            tuneRows[key] = new TuneRow(row, subText, sub ?? "", right, below);
+        }
+
+        void AddKnob(
+            Panel host,
+            string key,
+            string title,
+            string sub,
+            int min,
+            int max,
+            string unit,
+            string offWord,
+            int offSend,
+            int step
+        ) {
+            // 1. range first: a later Maximum change would raise ValueChanged as if the user moved it (see Bounds)
+            Slider sl = new Slider { Style = (Style)root.FindResource("Sl"), IsSnapToTickEnabled = true, TickFrequency = step, SmallChange = step, LargeChange = step };
+            sl.Minimum = offWord != null ? min - 1 : min;
+            sl.Maximum = max;
+            TextBlock val = new TextBlock { Style = (Style)root.FindResource("MonoVal") };
+            Knob k = new Knob(key, unit, offWord, min, offSend, sl, val);
+            sl.Tag = k;
+            sl.ValueChanged += OnKnob;
+            knobs.Add(k);
+            AddRow(host, key, title, sub, val, sl);
+        }
+
+        Seg AddPick(
+            Panel host,
+            string key,
+            string title,
+            string sub,
+            string[] labels,
+            string[] words
+        ) {
+            Seg seg = new Seg(labels, null, null, Seg.Kind.Row) { HorizontalAlignment = HorizontalAlignment.Left };
+            seg.Picked += delegate(int i) { TuneApply(key, words[i]); };
+            picks.Add(new Pick(key, words, seg));
+            AddRow(host, key, title, sub, null, seg);
+            return seg;
+        }
+
+        void AddEntry(
+            Panel host,
+            string key,
+            string title,
+            string hint
+        ) {
+            Grid box = new Grid();
+            TextBox field = new TextBox { Style = (Style)root.FindResource("Field"), MaxLength = 400 };
+            TextBlock hintText = new TextBlock { Text = hint, Style = (Style)root.FindResource("Cap"), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+            box.Children.Add(field);
+            box.Children.Add(hintText);
+            Entry en = new Entry(key, field, hintText);
+            field.TextChanged += delegate { hintText.Visibility = field.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
+            field.LostFocus += delegate { CommitEntry(en); };
+            field.KeyDown += delegate(object o, KeyEventArgs ke) { if (ke.Key == Key.Enter) CommitEntry(en); };
+            entries.Add(en);
+            AddRow(host, key, title, null, null, box);
+        }
+
+        void OnKnob(
+            object o,
+            RoutedPropertyChangedEventArgs<double> e
+        ) {
+            Knob k = (Knob)((Slider)o).Tag;
+            int v = (int)Math.Round(e.NewValue);
+            k.Val.Text = KnobText(k, v);
+            if (syncing) {
+                return;
+            }
+            if (knobPending != null && knobPending != k) {
+                CommitKnob();
+            }
+            knobPending = k;
+            knobDebounce.Stop();
+            knobDebounce.Start();
+        }
+
+        void CommitKnob() {
+            Knob k = knobPending;
+            knobPending = null;
+            if (k == null) {
+                return;
+            }
+            int v = (int)Math.Round(k.Sl.Value);
+            if (v < k.Min) {
+                v = k.OffSend;
+            }
+            TuneApply(k.Key, v.ToString(CultureInfo.InvariantCulture));
+        }
+
+        void CommitEntry(Entry en) {
+            string v = en.Box.Text.Trim();
+            if (v == en.Shown) {
+                return;
+            }
+            en.Shown = v;
+            TuneApply(en.Key, v);
+        }
+
+        /// <summary>The value under a slider stop: the off word just under Min, else the number and its unit.</summary>
+        static string KnobText(
+            Knob k,
+            int v
+        ) {
+            if (v < k.Min && k.OffWord != null) {
+                return k.OffWord;
+            }
+            return v.ToString(CultureInfo.InvariantCulture) + k.Unit;
+        }
+
+        /// <summary>Hand one key to the engine; a rejection shows the engine's own text and the rows snap back.</summary>
+        void TuneApply(
+            string key,
+            string value
+        ) {
+            Bg(delegate {
+                string r = E.ApplyKey(key, value);
+                if (r == "ok") {
+                    return;
+                }
+                Dispatcher.BeginInvoke((Action)delegate { ShowToast(r, true); Refresh(); });
+            });
+        }
+
+        /// <summary>"" offered, null not on this board (row hidden), else why it is dimmed.</summary>
+        string TuneWhy(
+            string key,
+            bool offered
+        ) {
+            if (key == "CpuVoltOffsetMv" && E.Cpu != null && E.Cpu.VoltUnsupported) {
+                return "Not supported on this CPU (undervolt protection)";
+            }
+            if (key == "CpuTccOffset" && E.Cpu != null && E.Cpu.TccRefusal != null) {
+                return "Not supported on this CPU: " + E.Cpu.TccRefusal;
+            }
+            if (offered) {
+                return "";
+            }
+            if (OghOnlyKeys.Contains(key) && !E.P.OghTuning) {
+                return null;
+            }
+            if (E.ReadOnly) {
+                return "Read-only on this laptop";
+            }
+            if (CpuKeys.Contains(key) && E.Cpu == null) {
+                return "Needs the driver";
+            }
+            return "Not available in demo mode";
+        }
+
+        /// <summary>Rows follow the engine: offered or not, and the values it holds now. Runs inside Refresh's sync.</summary>
+        void RefreshTuning() {
+            // 1. what the engine holds and offers, the same table the CLI prints
+            Dictionary<string, string> now = new Dictionary<string, string>();
+            Dictionary<string, bool> offered = new Dictionary<string, bool>();
+            foreach (string[] r in E.KeyCatalog()) {
+                now[r[0]] = r[4];
+                offered[r[0]] = r[5] == "yes";
+            }
+
+            // 2. each row hidden, dimmed with the reason, or live
+            foreach (KeyValuePair<string, TuneRow> p in tuneRows) {
+                bool on;
+                offered.TryGetValue(p.Key, out on);
+                string why = TuneWhy(p.Key, on);
+                TuneRow row = p.Value;
+                row.Row.Visibility = why == null ? Visibility.Collapsed : Visibility.Visible;
+                row.Row.IsEnabled = why == "";
+                string sub = string.IsNullOrEmpty(why) ? row.SubText : why;
+                row.Sub.Text = sub;
+                row.Sub.Visibility = sub.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                double dim = why == "" ? 1 : 0.45;
+                if (row.Right != null) row.Right.Opacity = dim;
+                if (row.Below != null && !(row.Below is Slider)) row.Below.Opacity = dim;
+            }
+
+            // 3. values; a slider still being dragged or waiting to be sent keeps its own
+            string cur;
+            foreach (Knob k in knobs) {
+                int v;
+                if (k == knobPending || !now.TryGetValue(k.Key, out cur) || !Settings.TryInt(cur, out v)) {
+                    continue;
+                }
+                k.Sl.Value = v < k.Min ? k.Sl.Minimum : Math.Min(v, k.Sl.Maximum);
+                k.Val.Text = v < k.Min && v != k.OffSend ? "auto" : KnobText(k, v);
+            }
+            foreach (Pick p in picks) {
+                int i = now.TryGetValue(p.Key, out cur) ? Array.IndexOf(p.Words, cur.ToLowerInvariant()) : -1;
+                if (i >= 0) p.Seg.Select(i, IsVisible && this.cur == Page.Settings);
+            }
+            foreach (Entry en in entries) {
+                if (en.Box.IsKeyboardFocused || !now.TryGetValue(en.Key, out cur)) {
+                    continue;
+                }
+                en.Shown = cur;
+                en.Box.Text = cur;
+            }
+            tgUnleash.IsChecked = now.TryGetValue("PerfUnleash", out cur) && cur == "True";
+            txtWinGame.Text = now.TryGetValue("WinGameMode", out cur) ? cur : "unknown";
+            string game;
+            tuneRows["WinGameMode"].Sub.Text = now.TryGetValue("Game", out game) && game != "none" ? "Game running: " + game : "No game running";
+            tuneRows["WinGameMode"].Sub.Visibility = Visibility.Visible;
+
+            // 4. a section with no row left loses its label too
+            foreach (Panel host in tuneHosts) {
+                bool any = false;
+                foreach (UIElement c in host.Children) if (c.Visibility == Visibility.Visible) any = true;
+                host.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+                Panel parent = (Panel)host.Parent;
+                parent.Children[parent.Children.IndexOf(host) - 1].Visibility = host.Visibility;
+            }
+        }
+
         /// <summary>Every sentence that quotes a guard temperature reads it from the profile, so a new model only
         /// has to change GuardLimits and the words follow.</summary>
         void GuardText() {
@@ -1036,6 +1436,7 @@ namespace Ohman {
                 trayFan.Add(it);
                 fanMenu.DropDownItems.Add(it);
             }
+            if (E.P.RefuseMaxFan) { trayFan[1].Enabled = false; trayFan[1].ToolTipText = MaxFanWhy; }
             menu.Items.Add(fanMenu);
 
             // Screen: the refresh rate, and the graphics mode for anyone who switches between hybrid and the MUX
@@ -2124,6 +2525,7 @@ namespace Ohman {
                 if (pollSeg != null) pollSeg.Select(S.PollMs <= 500 ? 0 : S.PollMs <= 1000 ? 1 : 2, IsVisible && cur == Page.Settings);
                 if (gpuSeg != null) { gpuSeg.Select(S.GpuAuto ? 3 : (int)g, IsVisible && cur == Page.Settings); txtGpuSub.Text = S.GpuAuto ? "Follows the mode" : g == GpuLevel.Max ? "Custom TGP + PPAB" : g == GpuLevel.Boost ? "PPAB" : "Base TGP"; }
                 RefreshLighting();
+                RefreshTuning();
                 if (cur == Page.Fans) RefreshFans(true);
                 keySeg.Select(Choice.Of(S.Key), IsVisible && cur == Page.Settings);
                 keyCmdRow.Visibility = S.Key == KeyAction.Run ? Visibility.Visible : Visibility.Collapsed;
@@ -2617,6 +3019,7 @@ namespace Ohman {
             else if (page == "hotkeys") { Navigate(Page.Settings, false); ToggleHotkeyPanel(); }   // settings, hotkey panel open (screenshot aid)
             else if (page == "guard") { Navigate(Page.Settings, false); btnGuard.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
             else if (page == "guardrow") Navigate(Page.Settings, false);      // the row closed, for screenshots
+            else if (page != null && page.StartsWith("tune", StringComparison.Ordinal)) Navigate(Page.Settings, false);   // tunefans, tunepower, tunecpu, tunegpu, tuneauto (screenshot aid)
             else if (page == "bench") { if (Program.BenchPose != null) bench.Pose(Program.BenchPose); Navigate(Page.Bench, false); if (Program.BenchPose != null) benchPage.Pose(Program.BenchPose); }
             Morph(false);
             if (Program.BenchSelfTest && E.Hw.IsDemo) BenchSelfTest();
@@ -2636,6 +3039,8 @@ namespace Ohman {
                     // --page update / driver: the eased scroll never ran (no frames rendered off-screen), so put
                     // the row in view now that the page has its final layout.
                     FrameworkElement at = Program.StartPage == "driver" ? driverRow : Program.StartPage == "update" ? updateRow : Program.StartPage == "hotkeys" ? (FrameworkElement)hotkeyPanel : Program.StartPage == "guard" || Program.StartPage == "guardrow" ? (FrameworkElement)txtGuardSub.Parent : null;
+                    foreach (Panel host in tuneHosts) if (string.Equals(host.Name, Program.StartPage, StringComparison.OrdinalIgnoreCase)) at = host;
+                    foreach (KeyValuePair<string, TuneRow> p in tuneRows) if (Program.StartPage == "tune:" + p.Key.ToLowerInvariant()) at = p.Value.Row;   // --page tune:<key>
                     if (at != null && cur == Page.Settings) {
                         try {
                             var content = scroll.Content as FrameworkElement;

@@ -89,6 +89,21 @@ it, OGH's own log from a session where you clicked every mode:
 `%LOCALAPPDATA%\Packages\AD2F1837.OMENCommandCenter_v10z8vjag6ke6\LocalCache\Local\HPOMEN\`. That log is what
 made the Transcend 14 profile exact.
 
+## OMEN 16 (8D3F) and the command line
+
+This fork adds OMEN Gaming Hub's Unleash mode and tuning page for the OMEN 16 (board 8D3F): PL1, PL2, PL4, IccMax,
+load line, core ratios, voltage offset, GPU clock offsets, a game profile, refresh rate per power source and
+processor boost mode. Every setting is also reachable from a script through `ohmanctl`:
+
+```
+ohmanctl status
+ohmanctl set CurveSource=max CurveHysteresisC=4
+ohmanctl keys --json
+```
+
+Exit codes: 0 ok, 1 rejected, 2 Ohman not running, 3 timeout. The verbs, every key with its bounds, the 8D3F
+facts and the recommended gaming settings are in [docs/omen16-ogh-parity.md](docs/omen16-ogh-parity.md).
+
 ## How it works
 
 HP exposes a BIOS mailbox as the WMI class `hpqBIntM`. Ohman uses the commands OGH uses: performance mode
@@ -136,6 +151,7 @@ request; see [CONTRIBUTING.md](CONTRIBUTING.md).
 | `tools\fanwatch.cmd` | writes a fan level every 5 s for 15 minutes and records what the firmware answered. For fans that stop responding during a game |
 | `tools\modetest.cmd` | sends every known mode byte and watches the fans, for laptops where the modes do nothing |
 | `tools\omenprobe.exe` | CLI for raw BIOS calls |
+| `tools\ohmanctl.exe` | command line for the running Ohman: status, get, set, mode, fan, apply, readback, keys. See [docs/omen16-ogh-parity.md](docs/omen16-ogh-parity.md) |
 
 ## Layout
 
@@ -152,6 +168,12 @@ src\Curve.cs      the fan-curve graph
 src\Keyboard.cs   the keyboard drawing
 src\Ui.xaml, .cs  window, pages, tray, hotkeys, on-screen flash
 src\Program.cs    entry point
+src\PowerClip.cs  Unleash PL1 clip from the surface and battery limits
+src\win\CommandPipe.cs  the command pipe behind ohmanctl and Ohman.exe --cmd
+src\win\Games.cs  game detection for the game profile
+src\win\PowerCfg.cs  processor boost mode through powercfg, Windows Game Mode
+src\win\GpuOc.cs  NVIDIA clock offsets through NVAPI
+tools\ohmanctl.cs  the command-line client
 fonts\            IBM Plex, embedded in the exe (OFL, see fonts\OFL.txt)
 ```
 

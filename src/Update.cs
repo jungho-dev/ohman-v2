@@ -22,7 +22,7 @@ namespace Ohman {
     }
 
     public static partial class Update {
-        public const string Repo = "P4R1H/Ohman";
+        public const string Repo = "jungho-dev/ohman-v2";
         public static string ReleasesUrl { get { return "https://github.com/" + Repo + "/releases/latest"; } }
         // ---------- asking ----------
         /// <summary>The newest release, or null when the check failed.</summary>

@@ -77,9 +77,14 @@ namespace Ohman {
         void SetMaxFan(bool on);
         void SetFanLevels(int fan1, int fan2);
         void SetConcurrentTdp(int watts);
-        /// <summary>0x29 {PL2, PL1, FF, FF}: the payload OGH sends on AMD boards whose platform file has a PL1 (its IL
-        /// builds {pl2, pl1, FF, FF}; the order is only visible when the two differ).</summary>
-        void SetCpuPowerLimits(int pl1, int pl2);
+        /// <summary>0x29 {PL2, PL1, PL4, FF}: the payload OGH sends on AMD boards whose platform file has a PL1 (its IL
+        /// builds {pl2, pl1, FF, FF}; the order is only visible when the two differ) and on 8D3F Unleash with PL4.
+        /// A value of 0 or less is sent as 0xFF, "leave unchanged".</summary>
+        void SetCpuPowerLimits(int pl1, int pl2, int pl4);
+        /// <summary>0x37 {0x00, 0x0D, level}: CPU load line, OGH's raw byte 1..3.</summary>
+        void SetLoadLine(int level);
+        int GetLoadLine();                          // 0x36 {0, 0x0D, 0, 0} -> [2]; -1 when unavailable
+        int GetIrTemperature();                     // 0x23 sensor 0 (IR), degrees C; PowerClip's surface reading
         void SetGpuPower(bool customTgp, bool ppab, int peakTemp);
         /// <summary>Graphics mode: 0 Hybrid, 1 Discrete, 2 Optimus, 3 iGPU only. Legacy mailbox (command 1 read / 2 write, type 0x52).</summary>
         int GetGpuMode();
@@ -107,6 +112,8 @@ namespace Ohman {
         public const uint OP_FAN_LEVEL_SET = 0x2E; // in {fan1, fan2, 0...}
         public const uint OP_FAN_TABLE_GET = 0x2F; // out128 -> [0]=fan count, [1]=entries, then {fan1, fan2, noise dB} triplets
         public const uint OP_FAN_TYPE = 0x2C;      // out128 -> [0] one nibble per fan; see GetFanCountPassive
+        public const uint OP_LOAD_LINE_GET = 0x36; // in {0, 0x0D, 0, 0} out128 -> [2]=level
+        public const uint OP_LOAD_LINE_SET = 0x37; // in128 {0x00, 0x0D, level}
 
         // Thermal-policy v1 mode bytes (this machine reports policy v1 in system data byte 3).
         // OGH's own SetFanMode maps: Default->0x30, Performance->0x31, Cool->0x50, Eco->0x30 (Eco is software-side: Windows power mode + GPU/TDP).
@@ -192,6 +199,7 @@ namespace Ohman {
         }
 
         public int GetTemperature() { var d = Call(OP_TEMP, new byte[] { 1, 0, 0, 0 }, 4); return d.Length > 0 ? d[0] : -1; }
+        public int GetIrTemperature() { var d = Call(OP_TEMP, new byte[] { 0, 0, 0, 0 }, 4); return d.Length > 0 ? d[0] : -1; }
 
         public bool GetMaxFan() { var d = Call(OP_MAX_FAN_GET, Z4, 4); return d.Length > 0 && (d[0] & 1) != 0; }
 
@@ -250,11 +258,21 @@ namespace Ohman {
             Call(OP_CPU_POWER_SET, new byte[] { 0xFF, 0xFF, 0xFF, (byte)Math.Max(0, Math.Min(255, watts)) }, 0);
         }
 
-        public void SetCpuPowerLimits(int pl1, int pl2) {
-            // 0xFF is "leave unchanged", so a limit can never be sent as 255; 15..125 W is every value OGH has sent.
-            byte a = (byte)Math.Max(15, Math.Min(125, pl1)), b = (byte)Math.Max(a, Math.Min(125, pl2));
-            Call(OP_CPU_POWER_SET, new byte[] { b, a, 0xFF, 0xFF }, 0);
+        public void SetCpuPowerLimits(int pl1, int pl2, int pl4) {
+            // 0xFF is "leave unchanged", so a limit can never be sent as 255; 15..254 W covers every value OGH sends
+            // (8D3F Unleash PL4 180). PL2 never under PL1; 0 or less leaves that limit to the firmware.
+            byte a = pl1 <= 0 ? (byte)0xFF : (byte)Math.Max(15, Math.Min(254, pl1));
+            byte b = pl2 <= 0 ? (byte)0xFF : (byte)Math.Max(pl1 <= 0 ? 15 : a, Math.Min(254, pl2));
+            byte c = pl4 <= 0 ? (byte)0xFF : (byte)Math.Max(15, Math.Min(254, pl4));
+            Call(OP_CPU_POWER_SET, new byte[] { b, a, c, 0xFF }, 0);
         }
+
+        public void SetLoadLine(int level) {
+            var d = new byte[128];
+            d[0] = 0x00; d[1] = 0x0D; d[2] = (byte)Math.Max(1, Math.Min(3, level));
+            Call(OP_LOAD_LINE_SET, d, 0);
+        }
+        public int GetLoadLine() { var d = Call(OP_LOAD_LINE_GET, new byte[] { 0, 0x0D, 0, 0 }, 128); return d.Length > 2 ? d[2] : -1; }
 
         public void SetGpuPower(bool customTgp, bool ppab, int peakTemp) {
             Call(OP_GPU_POWER_SET, new byte[] { (byte)(customTgp ? 1 : 0), (byte)(ppab ? 1 : 0), 1, (byte)peakTemp }, 0);
@@ -327,7 +345,12 @@ namespace Ohman {
         // on a real one, so a preview of a stopped fan showed it spinning at the mode's own speed.
         public void SetFanLevels(int a, int b) { m1 = a >= 0 ? a : -1; m2 = b >= 0 ? b : -1; }
         public void SetConcurrentTdp(int w) { tdp = w; }
-        public void SetCpuPowerLimits(int pl1, int pl2) { }
+        public void SetCpuPowerLimits(int pl1, int pl2) { SetCpuPowerLimits(pl1, pl2, -1); }   // the Linux helper's two-value form
+        public void SetCpuPowerLimits(int pl1, int pl2, int pl4) { }
+        int loadLine = 2;
+        public void SetLoadLine(int level) { loadLine = level; }
+        public int GetLoadLine() { return loadLine; }
+        public int GetIrTemperature() { return temp + 3; }
         public void SetGpuPower(bool c, bool p, int t) { ppab = p; }
         int gpuMode = 0;
         public int GetGpuMode() { return gpuMode; }

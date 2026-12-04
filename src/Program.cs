@@ -10,6 +10,7 @@
 //   Ohman.exe --driver       what the PawnIO driver, the CPU registers and the EC say on this machine (read-only; tools\drivertest.cmd)
 //   Ohman.exe --driver --fantest   the same, and then briefly raise the fans to find which EC register drives them
 //   Ohman.exe --updated      started by the build it replaced: waits for that one to let go, then cleans it up
+//   Ohman.exe [--demo] --cmd status|get K|set K=V...|mode M|fan ...|apply|readback   talk to the running instance (as tools\ohmanctl.exe)
 using System;
 using System.Security.Principal;
 using System.Threading;
@@ -60,6 +61,7 @@ namespace Ohman {
             // just signals the live window and exits, which made this silently do nothing.
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--support") return WriteSupport(args);
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--scenario") return WriteScenario(args);
+            foreach (string a0 in args) if (a0.ToLowerInvariant() == "--cmd") return RunCommand(args);
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--fantest") FanProbe = true;
             foreach (string a0 in args) if (a0.ToLowerInvariant() == "--driver") return WriteDriverReport(args);
             for (int i = 0; i + 1 < args.Length; i++)
@@ -105,8 +107,24 @@ namespace Ohman {
             if (overrides.Count > 0 || shot != null) settingsObj.NoPersist = true;
             if (settingsObj.StartHidden) hidden = true;
             if (!string.IsNullOrEmpty(settingsObj.Name)) DisplayName = settingsObj.Name.Trim();
+            if (!hw.IsDemo) {
+                Engine.GpuOcSet = delegate(int core, int mem) {
+                    string err;
+                    if (GpuOc.Set(core, mem, out err)) {
+                        return null;
+                    }
+                    return err;
+                };
+                Engine.GpuOcRead = GpuOc.Read;
+                Engine.BoostRead = PowerCfg.ReadBoost;
+                Engine.BoostWrite = PowerCfg.WriteBoost;
+            }
+            Engine.GameScan = Games.Running;
+            Engine.GameModeRead = PowerCfg.GameMode;
+            PowerClip.BatteryPercent = BatteryPercent;
             var engine = new Engine(hw, settingsObj);
             engine.Init();
+            CommandPipe.Start(engine, instance);
             var sensors = new Sensors();
             sensors.CpuSource = delegate { return engine.Cpu; };
             sensors.DeadZoneHint = settingsObj.DeadZone;
@@ -195,6 +213,44 @@ namespace Ohman {
             Console.Write(text);
             HoldConsole(ownConsole);
             return 0;
+        }
+
+        /// <summary>Battery charge in percent, -1 when Windows does not know.</summary>
+        static int BatteryPercent() {
+            float f = System.Windows.Forms.SystemInformation.PowerStatus.BatteryLifePercent;
+            if (f < 0 || f > 1) {
+                return -1;
+            }
+            return (int)Math.Round(f * 100);
+        }
+
+        /// <summary>--cmd ...: one request to the running instance (--demo: the simulated one), reply printed.
+        /// Exit code is the server's: 0 ok, 1 rejected, 2 not running, 3 timeout.</summary>
+        static int RunCommand(string[] args) {
+            bool wantDemo = false;
+            int start = -1;
+            System.Text.StringBuilder text = new System.Text.StringBuilder();
+            for (int i = 0; i < args.Length; i++) {
+                string a = args[i].ToLowerInvariant();
+                if (a == "--demo") {
+                    wantDemo = true;
+                }
+                else if (a == "--cmd" && start < 0) {
+                    start = i;
+                }
+                else if (start >= 0) {
+                    if (text.Length > 0) {
+                        text.Append(' ');
+                    }
+                    text.Append(args[i]);
+                }
+            }
+            string reply;
+            int code = CommandPipe.Send(AppName + (wantDemo ? "_Demo" : ""), text.ToString(), out reply);
+            bool ownConsole = OpenConsole();
+            Console.WriteLine(reply);
+            HoldConsole(ownConsole);
+            return code;
         }
 
         static int WriteReport(string[] args, string fileName, Func<Engine, string> build, string notElevated) {

@@ -710,6 +710,18 @@
               </Grid>
             </Border>
 
+            <!-- OGH tuning: rows built in Ui.cs (BuildTuning), every change through Engine.ApplyKey -->
+            <TextBlock x:Name="SecTuneFans" Text="FANS" Margin="0,26,0,6"/>
+            <StackPanel x:Name="TuneFans"/>
+            <TextBlock x:Name="SecTunePower" Text="POWER LIMITS" Margin="0,26,0,6"/>
+            <StackPanel x:Name="TunePower"/>
+            <TextBlock x:Name="SecTuneCpu" Text="CPU TUNING" Margin="0,26,0,6"/>
+            <StackPanel x:Name="TuneCpu"/>
+            <TextBlock x:Name="SecTuneGpu" Text="GPU OVERCLOCK" Margin="0,26,0,6"/>
+            <StackPanel x:Name="TuneGpu"/>
+            <TextBlock x:Name="SecTuneAuto" Text="AUTOMATION" Margin="0,26,0,6"/>
+            <StackPanel x:Name="TuneAuto"/>
+
             <TextBlock x:Name="SecDisplay" Text="DISPLAY" Margin="0,26,0,6"/>
             <Border x:Name="GfxRow" Visibility="Collapsed" BorderBrush="{StaticResource Line2}" BorderThickness="0,1,0,0" Padding="0,14">
               <Grid>
