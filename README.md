@@ -32,7 +32,7 @@ firmware interface, without any ads, services, or accounts. For Windows and [Lin
 | **Safety** | A thermal guard forces max fan on a hot CPU, a hot chassis or stalled fans. It can be switched off, with a warning. Levels between 1 and 1800 rpm are refused, because no fan holds them; 0 is allowed, and stops them. |
 | **Updates** | A newer build is fetched in the background and waits. Restart into it when it suits you, from Settings or the rail. Nothing is installed behind your back. |
 | **Driver** | Optional. One click in Settings installs [PawnIO](https://pawnio.eu), the signed driver FanControl and LibreHardwareMonitor use. With it Ohman reads the CPU's own die temperature, power limits and throttle reasons, and on boards whose firmware refuses fan levels it sets them through the embedded controller instead. Without it, Ohman is exactly what it was. |
-| **Extras** | Starts with Windows without a UAC prompt, Eco on battery, Windows power-mode sync, and an on-screen flash when a key changes something. |
+| **Extras** | Starts with Windows without a UAC prompt, Eco on battery, Windows power-mode sync, an on-screen flash when a key changes something, and an English or Korean window (`Language=auto\|en\|ko`). |
 | **Linux** | The same app on Linux. [How to install](#linux). |
 
 Settings live in `ohman.state`, everything the app does goes to `ohman.log`, benchmark runs go to `bench\runs`. All of it sits beside the executable.

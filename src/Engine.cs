@@ -159,6 +159,7 @@ namespace Ohman {
         public int CurveHysteresisC;                // the curve steps down only this many C below where it last stepped up; 0 = off
         public int BoostPerf = -1, BoostBalanced = -1, BoostEco = -1;   // processor boost mode per mode (Engine.BoostWords); -1 = leave
         public int CpuTccOffset = -1;               // CPU temperature target, C below TjMax (0x1A2); -1 = leave
+        public string Language = "auto";           // GUI language: auto (Windows UI culture), en, ko
         public readonly Dictionary<string, string> GameSettings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // per game (exe name, lower case): the settings line the owner typed
 
         static readonly string File_ = AppPaths.StateFile;
@@ -376,6 +377,11 @@ namespace Ohman {
                 GameCurveSource = Array.IndexOf(Engine.SourceKeys, lower);
                 return;
             }
+            if (k == "Language") {
+                Language = "auto";
+                if (Array.IndexOf(Engine.LanguageKeys, lower) >= 0) Language = lower;
+                return;
+            }
             if (k == "GameExtra") {
                 GameExtra = v.Length > 400 ? "" : v.Trim();
                 return;
@@ -508,6 +514,7 @@ namespace Ohman {
                 sb.AppendLine("BenchMeasure=" + BenchMeasure);
                 sb.AppendLine("ShareLayout=" + ShareLayout);
                 sb.AppendLine("BenchPill=" + BenchPill);
+                sb.AppendLine("Language=" + Language);
                 sb.AppendLine("PerfUnleash=" + (SavedUnleash >= 0 ? SavedUnleash == 1 : PerfUnleash));
                 sb.AppendLine("CpuPl1=" + CpuPl1);
                 sb.AppendLine("CpuPl2=" + CpuPl2);
@@ -2844,16 +2851,17 @@ namespace Ohman {
         internal static readonly string[] ModeKeys = { "eco", "balanced", "performance", "unleash" };
         static readonly string[] FanKeys = { "auto", "max", "manual", "curve" };
         internal static readonly string[] SourceKeys = { "cpu", "gpu", "max" };
+        internal static readonly string[] LanguageKeys = { "auto", "en", "ko" };
         internal static readonly string[] BoostWords = { "disabled", "enabled", "aggressive", "efficient" };   // PERFBOOSTMODE 0..3
         static readonly string[] ApplyKeys = { "Mode", "PerfUnleash", "TdpOffset", "Fan", "FanLevels", "SystemFanPct", "FanCurve", "CurveSource",
             "CpuPl1", "CpuPl2", "CpuPl4", "CpuIccMax", "SurfaceTempC", "BatteryMinPct", "LoadLine", "CpuRatioP", "CpuRatioE",
             "CpuVoltOffsetMv", "GpuCoreOffsetMhz", "GpuMemOffsetMhz",
             "GameMode", "GameCurve", "GamePl1", "GamePl2", "GameExtra", "BatteryHz", "AcHz", "CurveHysteresisC",
-            "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset" };
+            "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset", "Language" };
         static readonly string[] TuningKeys = { "PerfUnleash", "CpuPl1", "CpuPl2", "CpuPl4", "CpuIccMax", "SurfaceTempC", "BatteryMinPct",
             "LoadLine", "CpuRatioP", "CpuRatioE", "CpuVoltOffsetMv", "GpuCoreOffsetMhz", "GpuMemOffsetMhz", "GamePl1", "GamePl2" };
         static readonly string[] ExtraKeys = { "GameMode", "GameCurve", "GamePl1", "GamePl2", "GameExtra", "BatteryHz", "AcHz",
-            "CurveHysteresisC", "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset" };
+            "CurveHysteresisC", "BoostPerf", "BoostBalanced", "BoostEco", "CpuTccOffset", "Language" };
         static readonly string[] ReadOnlyKeys = { "Board", "TdpBudget", "MaxOffset", "ClipPl1", "Game", "WinGameMode", "VoltageSupported" };
 
         /// <summary>words[i], or "leave" for -1.</summary>
@@ -3153,7 +3161,10 @@ namespace Ohman {
             if (boost && lower != "leave" && Array.IndexOf(BoostWords, lower) < 0) {
                 return "boost mode '" + v + "' is not one of leave, disabled, enabled, efficient, aggressive";
             }
-            if (k == "GameMode" || k == "GameCurve" || k == "GameExtra" || boost) {
+            if (k == "Language" && Array.IndexOf(LanguageKeys, lower) < 0) {
+                return "language '" + v + "' is not one of auto, en, ko";
+            }
+            if (k == "GameMode" || k == "GameCurve" || k == "GameExtra" || k == "Language" || boost) {
                 return null;
             }
 
@@ -3313,6 +3324,7 @@ namespace Ohman {
             Kv(sb, "GamePl1", S.GamePl1);
             Kv(sb, "GamePl2", S.GamePl2);
             Kv(sb, "GameExtra", S.GameExtra);
+            Kv(sb, "Language", S.Language);
             Kv(sb, "BatteryHz", S.BatteryHz);
             Kv(sb, "AcHz", S.AcHz);
             Kv(sb, "CurveHysteresisC", S.CurveHysteresisC);
@@ -3387,6 +3399,7 @@ namespace Ohman {
             if (k == "GpuMemOffsetMhz") return new string[] { "int MHz", "0.." + OghLimits.GpuMemMax, "0" };
             if (k == "GameMode") return new string[] { "word", "off|" + modes, "off" };
             if (k == "GameCurve") return new string[] { "word", "leave|cpu|gpu|max", "leave" };
+            if (k == "Language") return new string[] { "word", "auto|en|ko", "auto" };
             if (k == "GamePl1") return new string[] { "int W", "0 (leave) or " + OghLimits.Pl1Min + ".." + OghLimits.Pl1Max, "0" };
             if (k == "GamePl2") return new string[] { "int W", "0 (leave) or " + OghLimits.Pl2Min + ".." + OghLimits.Pl2Max, "0" };
             if (k == "GameExtra") return new string[] { "exe list", "names split by ; or , (400 chars)", "" };
