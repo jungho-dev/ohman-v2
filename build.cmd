@@ -8,7 +8,7 @@ cd /d "%~dp0"
 set CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe
 set WPF=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\WPF
 set REFS=/r:System.Management.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Xaml.dll /r:"%WPF%\PresentationCore.dll" /r:"%WPF%\PresentationFramework.dll" /r:"%WPF%\WindowsBase.dll"
-set SRC=src\Meta.cs src\App.cs src\Choice.cs src\win\Support.cs src\Platform.cs src\Hardware.cs src\win\Mailbox.cs src\win\Dmi.cs src\win\BiosEvents.cs src\win\KeyNames.cs src\win\Sensors.cs src\win\EcLock.cs src\win\Power.cs src\win\Host.cs src\win\Display.cs src\win\AppPaths.cs src\win\Driver.cs src\win\Hid.cs src\win\WinLighting.cs src\win\Update.cs src\Ec.cs src\Cpu.cs src\Hid.cs src\McuKeyboard.cs src\Lighting.cs src\Keyboard.cs src\KeyboardView.cs src\Update.cs src\Theme.cs src\Controls.cs src\Curve.cs src\Sensors.cs src\Hotkeys.cs src\Engine.cs src\Scenario.cs src\Bench.cs src\win\Bench.cs src\BenchUi.cs src\Ui.cs src\Program.cs
+set SRC=src\Meta.cs src\App.cs src\Choice.cs src\win\Support.cs src\Platform.cs src\Hardware.cs src\win\Mailbox.cs src\win\Dmi.cs src\win\BiosEvents.cs src\win\KeyNames.cs src\win\Sensors.cs src\win\EcLock.cs src\win\Power.cs src\win\Host.cs src\win\Display.cs src\win\AppPaths.cs src\win\Driver.cs src\win\Hid.cs src\win\WinLighting.cs src\win\Update.cs src\Ec.cs src\Cpu.cs src\Hid.cs src\McuKeyboard.cs src\Lighting.cs src\Keyboard.cs src\KeyboardView.cs src\Update.cs src\Theme.cs src\Controls.cs src\Curve.cs src\Sensors.cs src\Hotkeys.cs src\win\GpuOc.cs src\win\Games.cs src\win\PowerCfg.cs src\PowerClip.cs src\Engine.cs src\Scenario.cs src\Bench.cs src\win\Bench.cs src\BenchUi.cs src\Ui.cs src\win\CommandPipe.cs src\Program.cs
 set RES=/resource:src\Ui.xaml,Ohman.Ui.xaml /resource:fonts\IBMPlexSans-Regular.ttf,Ohman.fonts.IBMPlexSans-Regular.ttf /resource:fonts\IBMPlexSans-Medium.ttf,Ohman.fonts.IBMPlexSans-Medium.ttf /resource:fonts\IBMPlexSans-SemiBold.ttf,Ohman.fonts.IBMPlexSans-SemiBold.ttf /resource:fonts\IBMPlexMono-Regular.ttf,Ohman.fonts.IBMPlexMono-Regular.ttf /resource:fonts\IBMPlexMono-Medium.ttf,Ohman.fonts.IBMPlexMono-Medium.ttf /resource:fonts\OFL.txt,Ohman.fonts.OFL.txt
 :: Signed PawnIO modules (third_party\PawnIO.Modules, LGPL-2.1): the driver loads only these, so they travel inside the exe.
 :: Game names for the benchmark (third_party\CapFrameX, MIT): exe name to the name people know the game by.
@@ -32,4 +32,6 @@ if /i "%~1"=="preview" (echo Built preview\Ohman.exe & exit /b 0)
 if errorlevel 1 exit /b 1
 "%CSC%" /nologo /target:exe /platform:x64 /optimize+ /warn:1 /out:tools\omenprobe.exe /r:System.Management.dll tools\omenprobe.cs src\Meta.cs
 if errorlevel 1 exit /b 1
-echo Built Ohman.exe, preview\Ohman.exe and tools\omenprobe.exe
+"%CSC%" /nologo /target:exe /platform:x64 /optimize+ /warn:1 /out:tools\ohmanctl.exe /r:System.Core.dll tools\ohmanctl.cs src\Meta.cs
+if errorlevel 1 exit /b 1
+echo Built Ohman.exe, preview\Ohman.exe, tools\omenprobe.exe and tools\ohmanctl.exe

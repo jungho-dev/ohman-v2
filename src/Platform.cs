@@ -35,6 +35,21 @@ namespace Ohman {
         /// <summary>This generation's EC layout, or null: no map, no EC access, ever (see Ec.cs for why).</summary>
         public EcMap Ec;
         public string Notes;
+        // OGH parity on OMEN 16 (8D3F). RefuseMaxFan: 0x27 is never sent, max fan becomes the table's ceiling level.
+        // HasUnleash: Performance can carry the Unleash flag (mode byte 0x04). OghTuning: PL1/PL2/PL4, IccMax,
+        // load line, ratios, voltage and PowerClip are offered. TdpBaseFixed: TdpBase wins over the 0x28 default.
+        public bool RefuseMaxFan, HasUnleash, OghTuning, TdpBaseFixed;
+    }
+
+    /// <summary>OGH's own slider bounds for the 8D3F tuning page, and its Unleash defaults.</summary>
+    public static class OghLimits {
+        public const int Pl1Min = 35, Pl1Max = 90, Pl2Min = 35, Pl2Max = 130, Pl4Min = 169, Pl4Max = 180;
+        public const int IccMin = 160, IccMax = 200, TppMin = 0, TppMax = 30;
+        public const int SurfaceMin = 45, SurfaceMax = 55, BatteryMin = 10, BatteryMax = 40;
+        public const int VoltMinMv = -995, VoltMaxMv = 0, LoadLineMin = 1, LoadLineMax = 3;
+        public const int GpuCoreMax = 200, GpuMemMax = 400, FanMinLevel = 29;
+        public const int UnleashPl1 = 90, UnleashPl2 = 130, UnleashPl4 = 180, UnleashOffset = 30;
+        public const byte UnleashMode = 0x04;
     }
 
     /// <summary>How OGH itself sets the CPU package limit on a board: 0x29 {PL1, PL2, FF, FF} through the mailbox
@@ -261,6 +276,11 @@ namespace Ohman {
             if (p.CpuPl1 == null && CpuLimits.TryGetValue(board ?? "", out cl)) {
                 p.CpuPl1 = cl.Pl1; p.CpuPl2 = cl.Pl2; p.CpuLimitVia = cl.Via;
                 if (cl.NoConcurrent) p.HasPowerGain = false;
+            }
+            // OMEN 16 (8D3F, Intel): OGH's Unleash and tuning page, max fan refused by its firmware.
+            if (string.Equals(board, "8D3F", StringComparison.OrdinalIgnoreCase)) {
+                p.RefuseMaxFan = true; p.HasUnleash = true; p.OghTuning = true; p.TdpBaseFixed = true;
+                p.TdpBase = 45; p.HasPowerGain = true;
             }
             return p;
         }

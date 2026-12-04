@@ -20,3 +20,4 @@
 - Source and releases: https://github.com/P4R1H/Ohman
 - Linux guide: https://github.com/P4R1H/Ohman/blob/main/docs/linux.md
 - Supported laptops: https://github.com/P4R1H/Ohman/blob/main/docs/laptops.md
+- OMEN 16 (board 8D3F) OGH parity fork, keys and ohmanctl: omen16-ogh-parity.md (this folder)

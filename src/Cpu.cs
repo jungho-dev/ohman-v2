@@ -13,8 +13,8 @@
 // AMD (Amd17Cpu.cs): the die temperature is not an MSR but SMN register THM_TCON_CUR_TMP 0x59800; energy is
 // MSR_PKG_ENERGY_STAT 0xC001029B.
 //
-// Reads, and on Intel one write: MSR_PKG_POWER_LIMIT, which the stock signed IntelMSR module allow-lists
-// (is_allowed_msr_write: MSR_PKG_POWER_LIMIT among six), to set the limit OGH itself sets per mode.
+// Reads, and on Intel the writes the signed IntelMSR 0.2.12 module allow-lists (is_allowed_msr_write):
+// MSR_PKG_POWER_LIMIT, VR_CURRENT_CONFIG, OC mailbox, TEMPERATURE_TARGET and the turbo ratio limits.
 using System;
 using System.Threading;
 
@@ -116,9 +116,47 @@ namespace Ohman {
         /// The first value read is kept and put back by RestorePackageLimits.</summary>
         public virtual string SetPackageLimits(int pl1, int pl2) { return "not on this CPU"; }
         public virtual void RestorePackageLimits() { }
+
+        // OGH's tuning page (8D3F). A Set returns null when the value was written and read back, else why not.
+        // The first value read is kept and put back by RestoreTuning.
+        public virtual string ReadLimits(out int pl1, out int pl2, out int pl4) { pl1 = -1; pl2 = -1; pl4 = -1; return "not on this CPU"; }
+        public virtual string SetIccMax(int amps) { return "not on this CPU"; }
+        public virtual int GetIccMax() { return -1; }
+        /// <summary>IccMax read before the first write (or from the persisted baseline); -1 = unknown.</summary>
+        public virtual int StartupIccMax { get { return -1; } }
+        public virtual string SetVoltOffset(int mv) { return "not on this CPU"; }
+        public virtual int GetVoltOffset() { return int.MinValue; }
+        /// <summary>Each voltage plane's offset (core, cache) in mV, int.MinValue where unread; null = no planes.</summary>
+        public virtual int[] GetVoltPlanes() { return null; }
+        /// <summary>The core plane's offset before the first write (or from the persisted baseline); int.MinValue = unknown.</summary>
+        public virtual int StartupVoltOffset { get { return int.MinValue; } }
+        /// <summary>Eight per-group ratios each for P-cores (0x1AD) and E-cores (0x650); 0 leaves that group.</summary>
+        public virtual string SetRatios(byte[] p, byte[] e) { return "not on this CPU"; }
+        public virtual byte[] GetRatios(bool eCores) { return null; }
+        public virtual byte[] StartupRatios(bool eCores) { return null; }
+        /// <summary>Put back every start value that differs now; true when nothing failed.</summary>
+        public virtual bool RestoreTuning() { return true; }
+        /// <summary>A voltage write did not read back: no further voltage writes this session.</summary>
+        public virtual bool VoltUnsupported { get { return false; } }
+        /// <summary>TCC activation offset, C below TjMax (0x1A2 bits 29:24); -1 = unknown. Put back by RestoreTuning.</summary>
+        public virtual string SetTccOffset(int c) { return "not on this CPU"; }
+        public virtual int GetTccOffset() { return -1; }
+        /// <summary>Null when the TCC offset can be written, else why not (0x1A2 locked, or a write did not take).</summary>
+        public virtual string TccRefusal { get { return null; } }
+        /// <summary>Start values from the startup baseline; RestoreTuning puts these back instead of reading the
+        /// registers, which an unclean exit left as Ohman set them. 0 or -1 (voltage int.MinValue) leaves that value to
+        /// the first read.</summary>
+        public virtual void SeedBaseline(
+            int iccMax,
+            ulong ratioP,
+            ulong ratioE,
+            int tcc,
+            int[] volt
+        ) { }
         protected bool WriteMsr(uint msr, ulong v) { return Port != null && Port.WriteMsr(msr, v); }
 
         protected bool Msr(uint msr, out ulong v) {
+            if (Port == null) { v = 0; return false; }
             bool ok = Port.ReadMsr(msr, out v);
             if (!ok) v = 0;
             return ok;
@@ -210,6 +248,311 @@ namespace Ohman {
                 if (WriteMsr(MSR_PKG_POWER_LIMIT, firstLimit)) Log.Write("cpu limits put back as they were before Ohman");
             }
         }
+
+        // Tuning registers. IntelMSR 0.2.12 allows writes to 0x601, 0x150, 0x1AD and 0x650 besides 0x610.
+        const uint MSR_VR_CURRENT_CONFIG = 0x601, MSR_OC_MAILBOX = 0x150, MSR_TURBO_RATIO = 0x1AD, MSR_TURBO_RATIO_E = 0x650;
+        const ulong MailboxBusy = 1ul << 63;
+        // 0x10/0x11 voltage offset read/write per intel-undervolt; 0x16/0x17 IccMax read/write are unverified.
+        const uint OcReadVolt = 0x10, OcWriteVolt = 0x11, OcReadIcc = 0x16, OcWriteIcc = 0x17;
+        static readonly int[] VoltPlanes = { 0, 2 };        // core and cache/ring
+        const ulong TccLock = 1ul << 31;
+        ulong startP, startE;
+        bool ratiosKnown, iccUnsupported, tccChecked;
+        int startIcc = -1, startTcc = -1;
+        readonly int[] startVolt = { int.MinValue, int.MinValue };   // per VoltPlanes entry
+        bool voltUnsupported;
+        string tccRefusal;
+        const string VoltRefusal = "voltage offset unsupported on this CPU (a write did not read back; undervolt protection?)";
+
+        public override string ReadLimits(out int pl1, out int pl2, out int pl4) {
+            pl1 = -1; pl2 = -1; pl4 = -1;
+            ulong v;
+            if (powerUnit == 0) { if (!Msr(MSR_RAPL_POWER_UNIT, out v)) return "power unit unreadable"; powerUnit = 1.0 / (1 << (int)(v & 0xF)); }
+            if (!Msr(MSR_PKG_POWER_LIMIT, out v)) return "0x610 unreadable";
+            pl1 = (int)Math.Round((v & 0x7FFF) * powerUnit);
+            pl2 = (int)Math.Round(((v >> 32) & 0x7FFF) * powerUnit);
+            // 0x601 bits 12:0 in the same 1/8 unit read 180 on 8D3F, OGH's PL4. That it is PL4 and not IccMax is an inference.
+            if (Msr(MSR_VR_CURRENT_CONFIG, out v)) pl4 = (int)Math.Round((v & 0x1FFF) * powerUnit);
+            return null;
+        }
+
+        // OC mailbox 0x150 (intel-undervolt): bit 63 run/busy, 42:40 plane, 39:32 command, 31:0 data.
+        // The reply holds a status in 39:32; nonzero is a refusal, and its data is not a reading.
+        bool Mailbox(uint cmd, int plane, uint data, out uint reply) {
+            // 1. never over a command still running
+            reply = 0;
+            ulong v;
+            if (!Msr(MSR_OC_MAILBOX, out v) || (v & MailboxBusy) != 0) return false;
+
+            // 2. the command, then its reply once busy clears
+            v = MailboxBusy | ((ulong)(plane & 7) << 40) | ((ulong)cmd << 32) | data;
+            if (!WriteMsr(MSR_OC_MAILBOX, v)) return false;
+            for (int i = 0; i < 10; i++) {
+                if (!Msr(MSR_OC_MAILBOX, out v)) return false;
+                if ((v & MailboxBusy) != 0) { Thread.Sleep(1); continue; }
+                if (((v >> 32) & 0xFF) != 0) {
+                    Log.Write("cpu mailbox: command 0x" + cmd.ToString("X2") + " plane " + plane + " status 0x" + ((v >> 32) & 0xFF).ToString("X2"));
+                    return false;
+                }
+                reply = (uint)v;
+                return true;
+            }
+            return false;
+        }
+
+        public override int GetIccMax() {
+            lock (limitSync) {
+                uint r;
+                if (!Mailbox(OcReadIcc, 0, 0, out r)) return -1;
+                return (int)((r & 0x7FF) / 4);
+            }
+        }
+        public override int StartupIccMax { get { return startIcc; } }
+        public override string SetIccMax(int amps) {
+            if (iccUnsupported) return "IccMax unsupported on this CPU";
+            uint r;
+            lock (limitSync) {
+                // the value before the first write is what the exit puts back; unknown means never written
+                if (startIcc < 0 && Mailbox(OcReadIcc, 0, 0, out r)) {
+                    startIcc = (int)((r & 0x7FF) / 4);
+                    Log.Write("cpu IccMax before Ohman: " + startIcc + " A");
+                }
+                if (startIcc < 0) return "0x150 IccMax unreadable; not written";
+                if (!Mailbox(OcWriteIcc, 0, (uint)(amps * 4) & 0x7FF, out r)) return Port == null ? "no driver" : Port.WriteRefusal;
+            }
+            if (GetIccMax() == amps) return null;
+            // Logged once and never retried: a mailbox that does not keep it would otherwise be written every heartbeat.
+            iccUnsupported = true;
+            Log.Write("cpu IccMax: unsupported, 0x150 did not read back " + amps + " A; not retried");
+            return "IccMax unsupported on this CPU";
+        }
+
+        static uint VoltField(int mv) { return ((uint)(int)Math.Round(mv * 1.024) & 0x7FF) << 21; }
+        int ReadVolt(int plane) {
+            uint r;
+            if (!Mailbox(OcReadVolt, plane, 0, out r)) return int.MinValue;
+            int raw = (int)((r >> 21) & 0x7FF);
+            if (raw >= 0x400) raw -= 0x800;
+            return (int)Math.Round(raw / 1.024);
+        }
+        public override int GetVoltOffset() { lock (limitSync) { return ReadVolt(0); } }
+        public override int[] GetVoltPlanes() {
+            lock (limitSync) {
+                int[] planes = new int[VoltPlanes.Length];
+                for (int i = 0; i < VoltPlanes.Length; i++) {
+                    planes[i] = ReadVolt(VoltPlanes[i]);
+                }
+                return planes;
+            }
+        }
+        public override int StartupVoltOffset { get { return startVolt[0]; } }
+        public override bool VoltUnsupported { get { return voltUnsupported; } }
+        public override string SetVoltOffset(int mv) {
+            lock (limitSync) {
+                // 1. refused once, refused for the session; never written blind
+                if (voltUnsupported) {
+                    return VoltRefusal;
+                }
+
+                // 2. each plane's own value before the first write, for the rollback and the exit
+                for (int i = 0; i < VoltPlanes.Length; i++) {
+                    if (startVolt[i] == int.MinValue) {
+                        startVolt[i] = ReadVolt(VoltPlanes[i]);
+                    }
+                    if (startVolt[i] == int.MinValue) {
+                        return "0x150 voltage offset unreadable (plane " + VoltPlanes[i] + "); not written";
+                    }
+                }
+
+                // 3. write each plane and read it back; a plane that does not keep it puts every plane back
+                uint r;
+                for (int i = 0; i < VoltPlanes.Length; i++) {
+                    if (!Mailbox(OcWriteVolt, VoltPlanes[i], VoltField(mv), out r)) {
+                        return Port == null ? "no driver" : Port.WriteRefusal;
+                    }
+                    if (ReadVolt(VoltPlanes[i]) == mv) {
+                        continue;
+                    }
+                    for (int j = 0; j < VoltPlanes.Length; j++) {
+                        Mailbox(OcWriteVolt, VoltPlanes[j], VoltField(startVolt[j]), out r);
+                    }
+                    voltUnsupported = true;
+                    Log.Write("cpu voltage offset: plane " + VoltPlanes[i] + " did not keep " + mv + " mV; planes put back to " + startVolt[0] + "/" + startVolt[1] + " mV, not retried");
+                    return VoltRefusal;
+                }
+                return null;
+            }
+        }
+
+        public override int GetTccOffset() {
+            ulong v;
+            if (!Msr(IA32_TEMPERATURE_TARGET, out v)) {
+                return -1;
+            }
+            return (int)((v >> 24) & 0x3F);
+        }
+        public override string TccRefusal {
+            get {
+                lock (limitSync) {
+                    // 1. checked once: the lock bit holds until the next reset
+                    ulong v;
+                    if (tccChecked || !Msr(IA32_TEMPERATURE_TARGET, out v)) {
+                        return tccRefusal;
+                    }
+                    tccChecked = true;
+
+                    // 2. bit 31 set: the firmware locked 0x1A2, so a write is ignored
+                    if ((v & TccLock) != 0 && tccRefusal == null) {
+                        tccRefusal = "TCC offset locked by the firmware (0x1A2 bit 31)";
+                        Log.Write("cpu TCC offset: unsupported, " + tccRefusal + "; 0x1A2 = 0x" + v.ToString("X8"));
+                    }
+                    return tccRefusal;
+                }
+            }
+        }
+        public override string SetTccOffset(int c) {
+            lock (limitSync) {
+                ulong v;
+                if (TccRefusal != null) {
+                    return TccRefusal;
+                }
+                if (!Msr(IA32_TEMPERATURE_TARGET, out v)) {
+                    return "0x1A2 unreadable";
+                }
+                if (startTcc < 0) {
+                    startTcc = (int)((v >> 24) & 0x3F);
+                    Log.Write("cpu TCC offset before Ohman: " + startTcc + " C");
+                }
+                return WriteTcc(v, c);
+            }
+        }
+        /// <summary>Bits 29:24 of 0x1A2 to c, the rest as read, then read back. Caller holds limitSync.</summary>
+        string WriteTcc(
+            ulong v,
+            int c
+        ) {
+            ulong nv = (v & ~(0x3Ful << 24)) | ((ulong)(c & 0x3F) << 24);
+            if (nv == v) {
+                return null;
+            }
+            if (!WriteMsr(IA32_TEMPERATURE_TARGET, nv)) {
+                return Port.WriteRefusal;
+            }
+            ulong back;
+            if (Msr(IA32_TEMPERATURE_TARGET, out back) && back == v) {
+                tccRefusal = "TCC offset write ignored (0x1A2 read back unchanged)";
+                Log.Write("cpu TCC offset: unsupported, " + tccRefusal + "; not retried");
+                return tccRefusal;
+            }
+            if (back != nv) {
+                return "written, but 0x1A2 did not keep it";
+            }
+            return null;
+        }
+
+        void KeepRatios() {
+            if (ratiosKnown) return;
+            ulong p, e;
+            if (!Msr(MSR_TURBO_RATIO, out p) || !Msr(MSR_TURBO_RATIO_E, out e)) return;
+            startP = p; startE = e; ratiosKnown = true;
+            Log.Write("cpu ratios before Ohman: P 0x" + p.ToString("X16") + ", E 0x" + e.ToString("X16"));
+        }
+        public override byte[] GetRatios(bool eCores) {
+            ulong v;
+            if (!Msr(eCores ? MSR_TURBO_RATIO_E : MSR_TURBO_RATIO, out v)) return null;
+            return BitConverter.GetBytes(v);
+        }
+        public override byte[] StartupRatios(bool eCores) {
+            lock (limitSync) {
+                KeepRatios();
+                if (!ratiosKnown) return null;
+                return BitConverter.GetBytes(eCores ? startE : startP);
+            }
+        }
+        public override string SetRatios(byte[] p, byte[] e) {
+            lock (limitSync) {
+                KeepRatios();
+                if (!ratiosKnown) return "0x1AD/0x650 unreadable";
+                string why = WriteRatios(MSR_TURBO_RATIO, p, startP);
+                if (why != null) return why;
+                return WriteRatios(MSR_TURBO_RATIO_E, e, startE);
+            }
+        }
+        // One byte per core-count group; 0 leaves the group, and no group goes above what it held at startup.
+        string WriteRatios(uint msr, byte[] want, ulong start) {
+            if (want == null) return null;
+            ulong v;
+            if (!Msr(msr, out v)) return "0x" + msr.ToString("X") + " unreadable";
+            byte[] b = BitConverter.GetBytes(v), s = BitConverter.GetBytes(start);
+            for (int i = 0; i < 8 && i < want.Length; i++) {
+                if (want[i] == 0) continue;
+                b[i] = Math.Min(want[i], s[i]);
+            }
+            ulong nv = BitConverter.ToUInt64(b, 0);
+            if (nv == v) return null;
+            if (!WriteMsr(msr, nv)) return Port.WriteRefusal;
+            ulong back;
+            if (!Msr(msr, out back) || back != nv) return "written, but 0x" + msr.ToString("X") + " did not keep it";
+            return null;
+        }
+
+        public override bool RestoreTuning() {
+            lock (limitSync) {
+                // 1. ratios, each register that differs, read back
+                bool ok = true;
+                ulong v;
+                uint r;
+                uint[] ratioMsrs = { MSR_TURBO_RATIO, MSR_TURBO_RATIO_E };
+                ulong[] ratioStarts = { startP, startE };
+                string[] ratioNames = { "P-core", "E-core" };
+                for (int i = 0; i < ratioMsrs.Length && ratiosKnown; i++) {
+                    if (!Msr(ratioMsrs[i], out v) || v == ratioStarts[i]) continue;
+                    ulong back;
+                    bool put = WriteMsr(ratioMsrs[i], ratioStarts[i]) && Msr(ratioMsrs[i], out back) && back == ratioStarts[i];
+                    ok &= put;
+                    Log.Write("cpu " + ratioNames[i] + " ratios " + (put ? "put back" : "not put back (write or readback failed)"));
+                }
+
+                // 2. voltage planes that differ from their start
+                for (int i = 0; i < VoltPlanes.Length; i++) {
+                    if (startVolt[i] == int.MinValue || ReadVolt(VoltPlanes[i]) == startVolt[i]) continue;
+                    bool put = Mailbox(OcWriteVolt, VoltPlanes[i], VoltField(startVolt[i]), out r) && ReadVolt(VoltPlanes[i]) == startVolt[i];
+                    ok &= put;
+                    Log.Write("cpu voltage offset plane " + VoltPlanes[i] + (put ? " put back to " : " not put back to ") + startVolt[i] + " mV");
+                }
+
+                // 3. IccMax when it reads different from the start, whoever wrote it
+                if (!iccUnsupported && startIcc > 0 && Mailbox(OcReadIcc, 0, 0, out r) && (int)((r & 0x7FF) / 4) != startIcc) {
+                    bool put = Mailbox(OcWriteIcc, 0, ((uint)startIcc * 4) & 0x7FF, out r);
+                    ok &= put;
+                    Log.Write("cpu IccMax " + (put ? "put back to " : "not put back to ") + startIcc + " A (baseline value)");
+                }
+
+                // 4. TCC offset
+                if (startTcc >= 0 && TccRefusal == null && Msr(IA32_TEMPERATURE_TARGET, out v) && (int)((v >> 24) & 0x3F) != startTcc) {
+                    string why = WriteTcc(v, startTcc);
+                    ok &= why == null;
+                    Log.Write(why == null ? "cpu TCC offset put back to " + startTcc + " C" : "cpu TCC offset not put back: " + why);
+                }
+                return ok;
+            }
+        }
+        public override void SeedBaseline(
+            int iccMax,
+            ulong ratioP,
+            ulong ratioE,
+            int tcc,
+            int[] volt
+        ) {
+            lock (limitSync) {
+                if (iccMax > 0) startIcc = iccMax;
+                if (tcc >= 0) startTcc = tcc;
+                if (ratioP != 0 && ratioE != 0) { startP = ratioP; startE = ratioE; ratiosKnown = true; }
+                for (int i = 0; volt != null && i < volt.Length && i < startVolt.Length; i++) {
+                    if (volt[i] != int.MinValue) startVolt[i] = volt[i];
+                }
+            }
+        }
         public override string Describe { get { return "Intel MSR" + (tjMax > 0 ? " · TjMax " + tjMax : ""); } }
 
         protected override CpuTelemetry PollCore() {
@@ -283,8 +626,44 @@ namespace Ohman {
     public sealed class DemoCpu : CpuRegisters {
         readonly Random rnd = new Random();
         double temp = 52;
+        // The 8D3F registers as read live: PL 90/130/180, P 46x and E 37x in every group, no offset, IccMax 200.
+        const int StartIcc = 200, StartTcc = 0;
+        int pl1 = 90, pl2 = 130, pl4 = 180, icc = StartIcc, volt, tcc = StartTcc;
+        bool voltUnsupported;
+        /// <summary>The scripted run's undervolt protection: a voltage write does not read back.</summary>
+        public bool VoltLocked;
+        readonly byte[] ratioP = { 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E }, ratioE = { 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25 };
+        readonly byte[] startP = { 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E }, startE = { 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25, 0x25 };
         public DemoCpu() : base(null) { }
         public override string Describe { get { return "simulated"; } }
+        public override string ReadLimits(out int a, out int b, out int c) { a = pl1; b = pl2; c = pl4; return null; }
+        public override string SetIccMax(int amps) { icc = amps; return null; }
+        public override int GetIccMax() { return icc; }
+        public override int StartupIccMax { get { return StartIcc; } }
+        public override bool VoltUnsupported { get { return voltUnsupported; } }
+        public override string SetVoltOffset(int mv) {
+            if (VoltLocked) {
+                voltUnsupported = true;
+                return "voltage offset unsupported on this CPU (a write did not read back; undervolt protection?)";
+            }
+            volt = mv;
+            return null;
+        }
+        public override int GetVoltOffset() { return volt; }
+        public override int[] GetVoltPlanes() { return new int[] { volt, volt }; }
+        public override int StartupVoltOffset { get { return 0; } }
+        public override string SetTccOffset(int c) { tcc = c; return null; }
+        public override int GetTccOffset() { return tcc; }
+        public override string SetRatios(byte[] p, byte[] e) {
+            for (int i = 0; i < 8; i++) {
+                if (p != null && i < p.Length && p[i] != 0) ratioP[i] = Math.Min(p[i], startP[i]);
+                if (e != null && i < e.Length && e[i] != 0) ratioE[i] = Math.Min(e[i], startE[i]);
+            }
+            return null;
+        }
+        public override byte[] GetRatios(bool eCores) { return (byte[])(eCores ? ratioE : ratioP).Clone(); }
+        public override byte[] StartupRatios(bool eCores) { return (byte[])(eCores ? startE : startP).Clone(); }
+        public override bool RestoreTuning() { Array.Copy(startP, ratioP, 8); Array.Copy(startE, ratioE, 8); volt = 0; icc = StartIcc; tcc = StartTcc; return true; }
         protected override CpuTelemetry PollCore() {
             temp = Math.Max(38, Math.Min(88, temp + rnd.Next(-2, 3)));
             return new CpuTelemetry { DieTemp = temp, TjMax = 110, Pl1 = 45, Pl2 = 80, Pl1On = true, Pl2On = true, Watts = 12 + rnd.Next(0, 9), Mhz = 2300 + rnd.Next(0, 1800), Throttle = temp > 84 ? "power limit" : "" };

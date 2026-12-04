@@ -131,7 +131,8 @@ namespace Ohman {
                     case Bios.OP_SYSTEM_DATA: return Out(outSize, hw.GetSystemInfo().Raw);
                     case Bios.OP_CPU_POWER_SET:
                         if (At(d, 3) != 0xFF) hw.SetConcurrentTdp(At(d, 3));
-                        else if (At(d, 0) != 0xFF) hw.SetCpuPowerLimits(At(d, 1), At(d, 0));
+                        // payload {PL2, PL1, PL4}: each 0xFF is "leave" (-1), never 255 W clamped to 254
+                        else if (At(d, 0) != 0xFF || At(d, 1) != 0xFF || At(d, 2) != 0xFF) hw.SetCpuPowerLimits(At(d, 1) == 0xFF ? -1 : At(d, 1), At(d, 0) == 0xFF ? -1 : At(d, 0), At(d, 2) == 0xFF ? -1 : At(d, 2));
                         return Out(outSize);
                     case Bios.OP_FAN_TYPE: return Out(outSize, 0x21);                      // a CPU fan and a GPU fan
                     case Bios.OP_FAN_LEVEL_GET: { int[] f = hw.GetFanLevels(); return Out(outSize, (byte)f[0], (byte)f[1]); }

@@ -26,6 +26,8 @@ namespace Ohman {
         readonly List<string> lines;
         /// <summary>What the chassis sensor (0x23) reads. The simulated one wanders at random; the script says.</summary>
         public int Chassis = 40;
+        /// <summary>How many of the next 0x29 limit writes the firmware refuses.</summary>
+        public int FailLimits;
         public RecordingHardware(List<string> transcript) { lines = transcript; }
 
         void Note(string s) { lines.Add("    hw " + s); }
@@ -44,7 +46,27 @@ namespace Ohman {
         public void SetMaxFan(bool on) { Note("SetMaxFan " + B(on)); inner.SetMaxFan(on); }
         public void SetFanLevels(int fan1, int fan2) { Note("SetFanLevels " + fan1 + "/" + fan2); inner.SetFanLevels(fan1, fan2); }
         public void SetConcurrentTdp(int watts) { Note("SetConcurrentTdp " + watts); inner.SetConcurrentTdp(watts); }
-        public void SetCpuPowerLimits(int pl1, int pl2) { Note("SetCpuPowerLimits " + pl1 + "/" + pl2); inner.SetCpuPowerLimits(pl1, pl2); }
+        public void SetCpuPowerLimits(
+            int pl1,
+            int pl2,
+            int pl4
+        ) {
+            // PL4 left (0xFF) keeps the two-value line the other boards' parity text has always had
+            if (pl4 <= 0) {
+                Note("SetCpuPowerLimits " + pl1 + "/" + pl2);
+            }
+            else {
+                Note("SetCpuPowerLimits " + pl2 + "/" + pl1 + "/" + pl4 + " (payload PL2/PL1/PL4)" + (FailLimits > 0 ? " -> refused" : ""));
+            }
+            if (FailLimits > 0) {
+                FailLimits--;
+                throw new BiosException(0x29, 4);
+            }
+            inner.SetCpuPowerLimits(pl1, pl2, pl4);
+        }
+        public void SetLoadLine(int level) { Note("SetLoadLine " + level); inner.SetLoadLine(level); }
+        public int GetLoadLine() { int r = inner.GetLoadLine(); Note("GetLoadLine -> " + r); return r; }
+        public int GetIrTemperature() { Note("GetIrTemperature -> " + Chassis); return Chassis; }
         public void SetGpuPower(bool customTgp, bool ppab, int peakTemp) { Note("SetGpuPower cTGP=" + B(customTgp) + " PPAB=" + B(ppab) + " peak=" + peakTemp); inner.SetGpuPower(customTgp, ppab, peakTemp); }
         public int GetGpuMode() { int r = inner.GetGpuMode(); Note("GetGpuMode -> " + r); return r; }
         public void SetGpuMode(int mode) { Note("SetGpuMode " + mode); inner.SetGpuMode(mode); }
@@ -74,13 +96,22 @@ namespace Ohman {
     public static class Scenario {
         /// <summary>A verified profile, a generic one, one whose firmware refuses fan levels, a current-generation
         /// OMEN and a thermal-policy v0 board: between them every branch the profile table can take.</summary>
-        public static readonly string[] Boards = { "8C58", "8A25", "878A", "8BCD", "8607" };
+        public static readonly string[] Boards = { "8C58", "8A25", "878A", "8BCD", "8607", "8D3F" };
 
         /// <summary>The whole transcript, every board, as text with \n line ends.</summary>
         public static string Run() {
             var sb = new StringBuilder();
             sb.Append("Ohman scenario ").Append(Program.Version).Append('\n');
             string saved = Platforms.BoardOverride;
+            // the extras' Windows hooks stay off for the boards, so their text is the same on both systems
+            Func<string, string> gameScan = Engine.GameScan;
+            Engine.BoostReader boostRead = Engine.BoostRead;
+            Func<int, int, string> boostWrite = Engine.BoostWrite;
+            Func<int> gameModeRead = Engine.GameModeRead;
+            Engine.GameScan = null;
+            Engine.BoostRead = null;
+            Engine.BoostWrite = null;
+            Engine.GameModeRead = null;
             try {
                 foreach (string board in Boards) {
                     var lines = new List<string>();
@@ -88,12 +119,128 @@ namespace Ohman {
                     catch (Exception ex) { lines.Add("  FAILED: " + ex.GetType().Name + ": " + ex.Message); }
                     foreach (string l in lines) sb.Append(l).Append('\n');
                 }
-            } finally { Platforms.BoardOverride = saved; }
-            var bench = new List<string>();
-            try { RunBench(bench); }
-            catch (Exception ex) { bench.Add("  FAILED: " + ex.GetType().Name + ": " + ex.Message); }
-            foreach (string l in bench) sb.Append(l).Append('\n');
+                var bench = new List<string>();
+                try { RunBench(bench); }
+                catch (Exception ex) { bench.Add("  FAILED: " + ex.GetType().Name + ": " + ex.Message); }
+                foreach (string l in bench) sb.Append(l).Append('\n');
+                List<string> extras = new List<string>();
+                try { RunExtras(extras); }
+                catch (Exception ex) { extras.Add("  FAILED: " + ex.GetType().Name + ": " + ex.Message); }
+                foreach (string l in extras) sb.Append(l).Append('\n');
+            }
+            finally {
+                Platforms.BoardOverride = saved;
+                Engine.GameScan = gameScan;
+                Engine.BoostRead = boostRead;
+                Engine.BoostWrite = boostWrite;
+                Engine.GameModeRead = gameModeRead;
+            }
             return sb.ToString();
+        }
+
+        /// <summary>8D3F with the tuning extras: every extra key in bounds and out, a game starting and ending,
+        /// fan-curve hysteresis, a voltage offset the CPU does not keep, and the key catalog.</summary>
+        static void RunExtras(List<string> lines) {
+            // 1. an engine like RunBoard's, with fake Windows hooks that write down what they are asked
+            Platforms.BoardOverride = "8D3F";
+            lines.Add("extras 8D3F");
+            string[] running = { null };
+            int[] boost = { 1, 1 };
+            Engine.GameScan = delegate(string extra) { return running[0]; };
+            Engine.BoostRead = delegate(out int ac, out int dc) { ac = boost[0]; dc = boost[1]; return true; };
+            Engine.BoostWrite = delegate(int ac, int dc) {
+                lines.Add("    powercfg PERFBOOSTMODE ac=" + ac + " dc=" + dc);
+                boost[0] = ac;
+                boost[1] = dc;
+                return null;
+            };
+            Engine.GameModeRead = delegate { return -1; };
+            Settings s = new Settings();
+            s.NoPersist = true;
+            s.SyncWinPower = false;
+            s.Light = 1;
+            RecordingHardware hw = new RecordingHardware(lines);
+            Engine e = new Engine(hw, s);
+            e.Scripted = true;
+            Run1 r = new Run1 { E = e, Hw = hw, Lines = lines };
+            e.Toast += delegate(string message, bool error) { lines.Add("    " + (error ? "toast! " : "toast  ") + message); };
+            e.CpuTemp = 50;
+            e.CpuTempNow = 50;
+            e.GpuTemp = 45;
+            r.Step("start");
+            e.Init(true);
+            r.State();
+
+            // 2. every extra key, in bounds and out
+            string[] keys = {
+                "GameMode", "turbo", "GameMode", "performance", "GameCurve", "hot", "GameCurve", "gpu",
+                "GamePl1", "20", "GamePl1", "60", "GamePl2", "300", "GamePl2", "100", "GameExtra", "bad/name", "GameExtra", "mygame.exe;other",
+                "BatteryHz", "30", "BatteryHz", "60", "AcHz", "600", "AcHz", "0", "CurveHysteresisC", "9", "CurveHysteresisC", "4",
+                "BoostPerf", "turbo", "BoostPerf", "aggressive", "BoostBalanced", "efficient", "BoostEco", "disabled",
+                "CpuTccOffset", "21", "CpuTccOffset", "10", "Mode", "balanced"
+            };
+            r.Step("keys");
+            for (int i = 0; i + 1 < keys.Length; i += 2) {
+                lines.Add("  set " + keys[i] + "=" + keys[i + 1]);
+                lines.Add("    -> " + e.ApplyKey(keys[i], keys[i + 1]));
+            }
+
+            // 3. a game starts, the curve follows the GPU with 4 C of hysteresis, the game ends
+            r.Step("fan: the owner's curve");
+            e.ApplyKey("Fan", "curve");
+            r.State();
+            r.Step("game starts");
+            running[0] = "mygame";
+            r.Tick('a', 5);
+            r.State();
+            r.Step("fan: the owner's curve in the game's mode, GPU source; GPU 80 C until the ramp is done");
+            e.ApplyKey("Fan", "curve");
+            r.Temps(70, 80, 46);
+            for (int i = 0; i < 10; i++) r.Tick('f', 5);
+            r.State();
+            r.Step("GPU 77 C: 3 C down, under the 4 C hysteresis, so the fans hold");
+            r.Temps(70, 77, 46);
+            for (int i = 0; i < 3; i++) r.Tick('f', 5);
+            r.State();
+            r.Step("hysteresis 0: the same 77 C lets the fans down");
+            lines.Add("    -> " + e.ApplyKey("CurveHysteresisC", "0"));
+            for (int i = 0; i < 2; i++) r.Tick('f', 5);
+            r.State();
+            lines.Add("    -> " + e.ApplyKey("CurveHysteresisC", "4"));
+            r.Step("GPU 72 C: 8 C down from the last rise, so the fans follow");
+            r.Temps(70, 72, 44);
+            for (int i = 0; i < 3; i++) r.Tick('f', 5);
+            r.State();
+            r.Step("game ends");
+            running[0] = null;
+            r.Tick('a', 5);
+            r.State();
+
+            // 4. a voltage offset the CPU does not keep: refused, then refused up front
+            r.Step("voltage offset on a CPU that does not keep it");
+            DemoCpu cpu = e.Cpu as DemoCpu;
+            if (cpu != null) {
+                cpu.VoltLocked = true;
+            }
+            for (int i = 0; i < 2; i++) {
+                lines.Add("  set CpuVoltOffsetMv=-50");
+                lines.Add("    -> " + e.ApplyKey("CpuVoltOffsetMv", "-50"));
+            }
+
+            // 5. what an agent reads back
+            lines.Add("    tcc offset on the CPU " + (e.Cpu == null ? "-" : e.Cpu.GetTccOffset().ToString(CultureInfo.InvariantCulture)) + " C");
+            r.Step("state");
+            foreach (string line in e.StateText().Split('\n')) {
+                if (line.Length > 0) lines.Add("    st " + line);
+            }
+            r.Step("keys catalog");
+            foreach (string[] row in e.KeyCatalog()) {
+                lines.Add("    key " + string.Join(" | ", row));
+            }
+            r.Step("exit");
+            e.Park();
+            r.State();
+            try { e.Dispose(); } catch { }
         }
 
         /// <summary>The benchmark's numbers for frame series that are the same on every machine: what the result
@@ -152,7 +299,7 @@ namespace Ohman {
             /// <summary>Time passes and a timer fires: 'f' the 5 s fan tick, 'g' the 10 s guard, 'h' the heartbeat.</summary>
             public void Tick(char which, int seconds) {
                 Clock(seconds);
-                Lines.Add("  +" + seconds + " s, " + (which == 'f' ? "fan tick" : which == 'g' ? "guard tick" : "heartbeat"));
+                Lines.Add("  +" + seconds + " s, " + (which == 'f' ? "fan tick" : which == 'g' ? "guard tick" : which == 'p' ? "clip tick" : which == 'a' ? "game tick" : "heartbeat"));
                 E.ScriptedTick(which);
             }
         }
@@ -234,9 +381,78 @@ namespace Ohman {
             r.Step("keyboard: off");
             e.SetLight(0, 0, false);
 
+            if (e.P.HasUnleash) RunUnleash(r);
+
             r.Step("heartbeat"); r.Tick('h', 45); r.State();
             r.Step("exit"); e.Park(); r.State();
             try { e.Dispose(); } catch { }
+        }
+
+        /// <summary>8D3F: Unleash, every tuning key against OGH's bounds, the PL1 clip, Fn+P and a readback mismatch.</summary>
+        static void RunUnleash(Run1 r) {
+            // 1. Unleash: mode byte 0x04, +30 W, PL 90/130/180
+            Engine e = r.E;
+            r.Step("mode: unleash");
+            r.Clock(5);
+            e.SetModeByName("unleash");
+            r.Lines.Add("    = " + e.ModeLabel + " · tdp " + e.CurrentTdp + " W (base " + e.BaseTdp + ", gain up to +" + e.MaxOffset + ")");
+
+            // 2. keys, in bounds and out
+            string[] keys = {
+                "CpuPl1", "95", "CpuPl1", "80", "CpuPl2", "131", "CpuPl4", "168", "CpuIccMax", "150", "CpuIccMax", "190",
+                "SurfaceTempC", "60", "SurfaceTempC", "50", "BatteryMinPct", "41", "BatteryMinPct", "20", "LoadLine", "4", "LoadLine", "1",
+                "CpuVoltOffsetMv", "-1000", "CpuVoltOffsetMv", "10", "CpuVoltOffsetMv", "-50", "CpuRatioP", "47,46,46,46,46,46,46,46", "CpuRatioP", "45,45,0,0,0,0,0,0",
+                "GpuCoreOffsetMhz", "201", "GpuMemOffsetMhz", "400", "TdpOffset", "31", "Fan", "max", "SystemFanPct", "50",
+                "CurveSource", "gpu", "FanCurve", "40:20,60:35,90:52", "Mode", "turbo"
+            };
+            r.Step("keys");
+            for (int i = 0; i + 1 < keys.Length; i += 2) {
+                r.Lines.Add("  set " + keys[i] + "=" + keys[i + 1]);
+                r.Lines.Add("    -> " + e.ApplyKey(keys[i], keys[i + 1]));
+            }
+
+            // 3. the surface clip: hot at the first IR read, released 30 s later when cool
+            r.Step("power clip: surface 56 C over a 50 C limit");
+            r.Hw.Chassis = 56;
+            r.Tick('p', 1);
+            for (int i = 0; i < PowerClip.IrEvery - 1; i++) {
+                r.Clock(1);
+                e.ScriptedTick('p');
+            }
+            r.Step("power clip: surface 44 C");
+            r.Hw.Chassis = 44;
+            r.Tick('p', 1);
+
+            // 4. Fn+P cycles Unleash -> Eco -> Balanced -> Performance -> Unleash
+            for (int i = 0; i < 4; i++) {
+                r.Step("Fn+P");
+                r.Clock(1);
+                e.ScriptedBiosEvent(27, 7);
+                r.Lines.Add("    = " + e.ModeLabel + " (0x" + e.ModeByte.ToString("X2") + ")");
+            }
+
+            // 5. 0x29 refused twice, accepted, refused once: the success reset the count, so the next heartbeat still sends
+            r.Step("cpu limits: refused, refused, accepted, refused");
+            int[] refusals = { 1, 1, 0, 1 };
+            foreach (int refuse in refusals) {
+                r.Hw.FailLimits = refuse;
+                r.Tick('h', 45);
+            }
+            r.Step("cpu limits: the next heartbeat still sends them");
+            r.Tick('h', 45);
+
+            // 6. a mode write resets the firmware's copy: the limits follow every mode write, and leaving sends no 0x29
+            r.Step("display off and on: each mode write is followed by the limits");
+            e.OnDisplay(false);
+            e.OnDisplay(true);
+            r.Step("leave unleash: the mode write is the restore, no 0x29");
+            e.SetModeByName("performance");
+            r.Step("back to unleash");
+            e.SetModeByName("unleash");
+            r.Step("readback");
+            foreach (string line in e.Readback().Split('\n')) {
+                if (line.Length > 0) r.Lines.Add("    rb " + line);
+            }
         }
     }
 }
