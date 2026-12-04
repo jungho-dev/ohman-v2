@@ -128,6 +128,7 @@ CpuPl1=250: rejected: 250 W is outside 35..90 W
 | `AcHz` | int Hz | `0` (leave) or `40..500` | `0` | Display refresh rate on AC |
 | `BoostBalanced`, `BoostEco`, `BoostPerf` | word | `leave\|disabled\|enabled\|efficient\|aggressive` | `leave` | Processor boost mode (`PERFBOOSTMODE`) of the active power scheme, AC and DC, while that mode is active; `powercfg.exe` |
 | `CpuTccOffset` | int C | `-1` (leave) or `0..20` below TjMax | `-1` | MSR `0x1A2`. Unsupported on this board, see below. **driver** |
+| `Language` | word | `auto\|en\|ko` | `auto` | Window language: `auto` follows the Windows UI language, `ko` is Korean. Applies on the next start. Ohman only |
 
 ### Read-only keys
 

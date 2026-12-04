@@ -108,7 +108,7 @@ namespace Ohman {
         Rgb curColor;
         bool hexTyping;
         // settings
-        Seg keySeg, gfxSeg, hzSeg, gpuSeg, pollSeg;
+        Seg keySeg, gfxSeg, hzSeg, gpuSeg, pollSeg, langSeg;
         TextBlock txtMachine, txtKeyInfo, txtGfxSub, txtGpuSub, txtDiag, txtUpdate, txtUpdateTitle, btnLearn, btnUpdate, btnDiag, btnLog, btnExit;
         // driver
         TextBlock txtDriverTitle, txtDriverSub, btnDriver, txtDriverNudge, txtDriverNudgeSub, btnDriverNudge;
@@ -467,7 +467,7 @@ namespace Ohman {
             var parent = tb.Parent as Panel;
             if (parent == null) return;
             int i = parent.Children.IndexOf(tb);
-            var t = new Tracked { Text = tb.Text, Margin = tb.Margin, HorizontalAlignment = HorizontalAlignment.Left };
+            var t = new Tracked { Text = L.T(tb.Text), Margin = tb.Margin, HorizontalAlignment = HorizontalAlignment.Left };
             parent.Children.RemoveAt(i);
             parent.Children.Insert(i, t);
         }
@@ -681,6 +681,18 @@ namespace Ohman {
                 E.S.Save();
                 PollRate();
             };
+            // The window is built once, with the tray and hotkeys on it, so a new language waits for the next start
+            langSeg = new Seg(new[] { "Auto", "English", "한국어" }, null, null, Seg.Kind.Row);
+            F<Border>("LangSegHost").Child = langSeg;
+            langSeg.Select(Array.IndexOf(Engine.LanguageKeys, E.S.Language), false);
+            langSeg.Picked += delegate(int i) {
+                if (i < 0 || i >= Engine.LanguageKeys.Length) return;
+                E.S.Language = Engine.LanguageKeys[i];
+                E.S.Save();
+                string note = "언어는 다시 시작하면 적용됩니다";
+                if (E.S.Language == "en") note = "The language changes when Ohman next starts";
+                ShowToast(note, false);
+            };
             gpuSeg.Picked += delegate(int i) {
                 if (i == 3) Bg(delegate { E.SetGpu(E.S.Gpu, true, false); });
                 else { GpuLevel g = (GpuLevel)i; Bg(delegate { E.SetGpu(g, false, false); }); }
@@ -815,7 +827,7 @@ namespace Ohman {
                     + "own settings and log.\n\n"
                     + "The graphics mode is left as you set it, because changing that needs a restart.\n\n"
                     + "Afterwards you can delete " + Program.AppName + ".exe and nothing of it is left behind.";
-                if (MessageBox.Show(IsVisible ? (Window)this : null, ask, Program.DisplayName,
+                if (MessageBox.Show(IsVisible ? (Window)this : null, L.T(ask), Program.DisplayName,
                         MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
                 // The driver is the one thing Ohman may have put on the machine outside its own folder. Only when
                 // it was us, and only with a yes: FanControl or LibreHardwareMonitor may be using the same one.
@@ -824,7 +836,7 @@ namespace Ohman {
                 // window is not the thread to wait for it on.
                 bool alsoDriver = E.S.DriverInstalledByOhman && !E.Hw.IsDemo && E.DriverInstalled
                     && MessageBox.Show(IsVisible ? (Window)this : null,
-                        "Also remove the driver " + Program.DisplayName + " installed?\n\nSay No if another program (FanControl, LibreHardwareMonitor) uses it.",
+                        L.T("Also remove the driver " + Program.DisplayName + " installed?\n\nSay No if another program (FanControl, LibreHardwareMonitor) uses it."),
                         Program.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
                 btnReset.Text = "resetting...";
                 Slow(delegate {
@@ -843,8 +855,8 @@ namespace Ohman {
                         // thing the app says before it exits, so make sure there is a window to own it.
                         if (!IsVisible) { try { Show(); WindowState = WindowState.Normal; Activate(); } catch { } }
                         MessageBox.Show(IsVisible ? (Window)this : null,
-                            (what.Length > 0 ? "Done:\n\n" + what + "\n" : "Done.\n\n")
-                                + Program.DisplayName + " closes now. Delete " + Program.AppName + ".exe when it does.",
+                            L.T((what.Length > 0 ? "Done:\n\n" + what + "\n" : "Done.\n\n")
+                                + Program.DisplayName + " closes now. Delete " + Program.AppName + ".exe when it does."),
                             Program.DisplayName, MessageBoxButton.OK, MessageBoxImage.Information);
                         if (folder.Length > 0)
                             try { Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true }); } catch { }
@@ -1277,7 +1289,7 @@ namespace Ohman {
         /// <summary>Switching the safety net off is the one thing in here that asks twice, wherever it is switched off from.</summary>
         bool ConfirmGuardOff() {
             return MessageBox.Show(IsVisible ? (Window)this : null,
-                "Turn the thermal guard off?\n\nThe guard forces both fans to maximum when the CPU passes " + E.P.Guard.CpuHot + "°, the chassis sensor passes " + E.P.Guard.ChassisHot + "°, or the fans read stalled while the machine is warm. With it off, nothing in " + Program.DisplayName + " will step in.\n\nTurn it off?",
+                L.T("Turn the thermal guard off?\n\nThe guard forces both fans to maximum when the CPU passes " + E.P.Guard.CpuHot + "°, the chassis sensor passes " + E.P.Guard.ChassisHot + "°, or the fans read stalled while the machine is warm. With it off, nothing in " + Program.DisplayName + " will step in.\n\nTurn it off?"),
                 Program.DisplayName, MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         }
         void BuildIcons() {
@@ -1411,7 +1423,7 @@ namespace Ohman {
         readonly List<WF.ToolStripMenuItem> trayFan = new List<WF.ToolStripMenuItem>(), trayGfx = new List<WF.ToolStripMenuItem>();
         WF.ToolStripMenuItem trayLight;
         WF.ToolStripMenuItem Item(string text, Action click) {
-            var it = new WF.ToolStripMenuItem(text);
+            var it = new WF.ToolStripMenuItem(L.T(text));
             if (click != null) it.Click += delegate { click(); };
             return it;
         }
@@ -1429,7 +1441,7 @@ namespace Ohman {
             menu.Items.Add(new WF.ToolStripSeparator());
 
             // Fan
-            var fanMenu = new WF.ToolStripMenuItem("Fan");
+            var fanMenu = new WF.ToolStripMenuItem(L.T("Fan"));
             for (int i = 0; i < Choice.Fan.Length; i++) {
                 FanMode m = Choice.FanModes[i];
                 var it = Item(Choice.Fan[i], delegate { Bg(delegate { E.SetFan(m, E.S.Fan1, E.S.Fan2, false); }); });
@@ -1440,7 +1452,7 @@ namespace Ohman {
             menu.Items.Add(fanMenu);
 
             // Screen: the refresh rate, and the graphics mode for anyone who switches between hybrid and the MUX
-            var gfxMenu = new WF.ToolStripMenuItem("Screen");
+            var gfxMenu = new WF.ToolStripMenuItem(L.T("Screen"));
             foreach (int hz in Display.Choices()) {
                 int h = hz; var it = Item(hz + " Hz refresh rate", delegate { Bg(delegate { E.SetRefreshRate(h); }); }); it.Tag = hz;
                 trayHz.Add(it);
@@ -1493,7 +1505,7 @@ namespace Ohman {
         void SwitchGraphics(int m) {
             int current = E.GpuModePending >= 0 ? E.GpuModePending : E.GpuMode;
             if (m == current) return;
-            var answer = MessageBox.Show("Switch graphics to " + Engine.GpuModeNames[m] + "?\n\nThe change is written now and takes effect after a restart, the same way OMEN Gaming Hub does it.\n\nRestart now?",
+            var answer = MessageBox.Show(L.T("Switch graphics to " + Engine.GpuModeNames[m] + "?\n\nThe change is written now and takes effect after a restart, the same way OMEN Gaming Hub does it.\n\nRestart now?"),
                 Program.DisplayName, MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
             if (answer == MessageBoxResult.Cancel) { Refresh(); return; }
             if (!E.SetGpuMode(m)) { Refresh(); return; }
@@ -1582,10 +1594,10 @@ namespace Ohman {
                 // the result is on screen, but nowhere else: say so now rather than let it vanish at the next start
                 string why = "Benchmark done, but it could not be saved: " + r.SaveError;
                 if (IsVisible) ShowToast(why, true);
-                else try { tray.ShowBalloonTip(8000, "Benchmark not saved", line + "\n" + r.SaveError, WF.ToolTipIcon.Warning); } catch { }
+                else try { tray.ShowBalloonTip(8000, L.T("Benchmark not saved"), line + "\n" + r.SaveError, WF.ToolTipIcon.Warning); } catch { }
             }
             else if (IsVisible) { if (cur != Page.Bench) ShowToast("Benchmark done: " + line, false); }
-            else try { tray.ShowBalloonTip(5000, "Benchmark done", line + "\nClick for the full result and the card.", WF.ToolTipIcon.None); } catch { }
+            else try { tray.ShowBalloonTip(5000, L.T("Benchmark done"), line + "\n" + L.T("Click for the full result and the card."), WF.ToolTipIcon.None); } catch { }
             PollRate();
             TrayTip();
         }
@@ -1598,7 +1610,7 @@ namespace Ohman {
             else {
                 if (E.S.BenchPill) pill.Display(v.Window, Ink.Warn, "ended", Ink.WarnText, "", why, -1, Ink.Warn, 6);
                 if (IsVisible) ShowToast("Benchmark ended: " + why, true);
-                else try { tray.ShowBalloonTip(5000, "Benchmark ended", why, WF.ToolTipIcon.None); } catch { }
+                else try { tray.ShowBalloonTip(5000, L.T("Benchmark ended"), L.T(why), WF.ToolTipIcon.None); } catch { }
             }
             PollRate();
             TrayTip();
@@ -1611,6 +1623,7 @@ namespace Ohman {
                 tip = Program.DisplayName + " · benchmark · " + (v.Phase == BenchPhase.Waiting ? "waiting for a game" : v.Paused ? "paused" : v.Phase == BenchPhase.Warming ? "warming up " + Ink.Clock(v.WarmSec)
                     : v.Phase == BenchPhase.Countdown ? "starting" : "measuring " + Ink.Clock(v.MeasuredSec) + " of " + Ink.Clock(v.MeasureTarget));
             else tip = Program.DisplayName + " · " + E.ModeName + " · " + E.CurrentTdp + " W budget" + (E.GuardActive ? " · thermal guard" : E.S.Fan == FanMode.Max ? " · max fan" : "");
+            tip = L.T(tip);
             tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
         }
 
@@ -2448,7 +2461,7 @@ namespace Ohman {
             });
         }
         void RestartWindows(string why) {
-            if (MessageBox.Show(IsVisible ? (Window)this : null, "Restart Windows now to finish installing " + why + "?", Program.DisplayName,
+            if (MessageBox.Show(IsVisible ? (Window)this : null, L.T("Restart Windows now to finish installing " + why + "?"), Program.DisplayName,
                     MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             try { Process.Start(new ProcessStartInfo("shutdown.exe", "/r /t 5 /c \"" + Program.DisplayName + ": finishing the driver install\"") { CreateNoWindow = true, UseShellExecute = false }); }
             catch (Exception ex) { ShowToast("Restart failed: " + ex.Message, true); }
@@ -2933,11 +2946,11 @@ namespace Ohman {
             chipFans.Changed += delegate { changed(); };
             chipHold.Changed += delegate { changed(); };
             // Word by word, so the line runs up to the pencil before it breaks.
-            foreach (string w in "When CPU".Split(' ')) guardLine.Children.Add(Word(w));
+            foreach (string w in L.T("When CPU").Split(' ')) guardLine.Children.Add(Word(w));
             guardLine.Children.Add(chipCpu);
-            foreach (string w in "or chassis".Split(' ')) guardLine.Children.Add(Word(w));
+            foreach (string w in L.T("or chassis").Split(' ')) guardLine.Children.Add(Word(w));
             guardLine.Children.Add(chipChassis);
-            foreach (string w in "turn fans".Split(' ')) guardLine.Children.Add(Word(w));
+            foreach (string w in L.T("turn fans").Split(' ')) guardLine.Children.Add(Word(w));
             guardLine.Children.Add(chipFans);
             guardLine.Children.Add(Word("for"));
             guardLine.Children.Add(chipHold);

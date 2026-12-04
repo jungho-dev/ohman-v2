@@ -31,7 +31,7 @@ namespace Ohman {
         public static readonly Brush LineB = Ui.Brush("#2C2825");
         public static TextBlock Mono(double size, Brush fg) { return new TextBlock { FontFamily = Ui.MonoFont, FontSize = size, Foreground = fg, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; }
         public static TextBlock Sans(double size, Brush fg) { return new TextBlock { FontFamily = Ui.UiFont, FontSize = size, Foreground = fg, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }; }
-        public static Tracked Label(string t) { return new Tracked { Text = t, Size = 9.5, Tracking = 1.3, Fill = Ui.Section, VerticalAlignment = VerticalAlignment.Center }; }
+        public static Tracked Label(string t) { return new Tracked { Text = L.T(t), Size = 9.5, Tracking = 1.3, Fill = Ui.Section, VerticalAlignment = VerticalAlignment.Center }; }
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         public static string F0(double v) { return double.IsNaN(v) || double.IsInfinity(v) ? "--" : v.ToString("0", Inv); }
         public static string F1(double v) { return double.IsNaN(v) || double.IsInfinity(v) ? "--" : v.ToString("0.0", Inv); }

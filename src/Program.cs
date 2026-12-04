@@ -107,6 +107,7 @@ namespace Ohman {
             if (overrides.Count > 0 || shot != null) settingsObj.NoPersist = true;
             if (settingsObj.StartHidden) hidden = true;
             if (!string.IsNullOrEmpty(settingsObj.Name)) DisplayName = settingsObj.Name.Trim();
+            L.Init(settingsObj.Language);
             if (!hw.IsDemo) {
                 Engine.GpuOcSet = delegate(int core, int mem) {
                     string err;
