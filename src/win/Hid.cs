@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: raw HID through hid.dll and setupapi.dll. src\linux\Hid.cs is the same class for Linux
-// (hidraw). What is said over it is shared: LampArray and PerKeyLighting in src\Hid.cs, the Primax keyboard in
-// src\McuKeyboard.cs.
+// (hidraw). What is said over it is shared: LampArray and PerKeyLighting in src\lighting\Hid.cs, the Primax keyboard in
+// src\lighting\McuKeyboard.cs.
 using System;
 using System.Collections.Generic;
 using System.IO;

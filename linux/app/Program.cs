@@ -57,7 +57,7 @@ namespace Ohman {
     }
 
     public static partial class Program {
-        // The app's name and version are shared with every platform and live in src\App.cs.
+        // The app's name and version are shared with every platform and live in src\core\App.cs.
         public static EventWaitHandle ShowEvent, ExitEvent;   // another instance can ask us to show or exit (set by the socket listener)
         public static bool JustUpdated;                       // --updated: this build was started by the one it replaced
         public static bool FlashTest;                         // --flash: show the key OSD at start (preview/screenshot aid)

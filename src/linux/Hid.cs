@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: raw HID through the kernel's hidraw driver. src\win\Hid.cs is the same class for Windows
-// (hid.dll). What is said over it is shared: LampArray and PerKeyLighting in src\Hid.cs, the Primax keyboard in
-// src\McuKeyboard.cs.
+// (hid.dll). What is said over it is shared: LampArray and PerKeyLighting in src\lighting\Hid.cs, the Primax keyboard in
+// src\lighting\McuKeyboard.cs.
 //
 // Windows hands out one device per top-level collection and has already parsed the report descriptor; hidraw
 // hands out one node per USB interface and the raw descriptor. So Enumerate walks /sys/class/hidraw, parses

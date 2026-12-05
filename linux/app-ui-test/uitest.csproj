@@ -20,6 +20,6 @@
     <Compile Include="*.cs" />
     <Compile Include="../app/*.cs" />
     <AvaloniaXaml Include="../app/Ui.axaml" Link="Ui.axaml" />
-    <AvaloniaResource Include="../../fonts/*.ttf" Link="fonts/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../assets/fonts/*.ttf" Link="fonts/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

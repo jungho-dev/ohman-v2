@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux: MessageBox. The WPF window asks its few yes/no questions with System.Windows.MessageBox
-// (src\Ui.cs: the thermal guard, the reset, the graphics switch, the restart). Avalonia has none, so this is a
+// (src\ui\Ui.cs: the thermal guard, the reset, the graphics switch, the restart). Avalonia has none, so this is a
 // small modal window with the same Show(...) calls, the same enums and the same blocking behaviour, which lets
 // the window's code read the same on both systems.
 //

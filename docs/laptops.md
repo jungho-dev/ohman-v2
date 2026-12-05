@@ -2,7 +2,7 @@
 
 Ohman talks to the HP BIOS mailbox (`hpqBIntM`), which every OMEN and Victus laptop exposes. What differs
 between models is which commands the firmware answers and which bytes each performance mode wants. That is
-the only model-specific thing in the app, and it lives in one table: [`src/Platform.cs`](../src/Platform.cs).
+the only model-specific thing in the app, and it lives in one table: [`src/hardware/Platform.cs`](../src/hardware/Platform.cs).
 
 ## The two states
 
@@ -25,7 +25,7 @@ system-design data and drives the board with the bytes for its generation, it ha
 by a person yet. See [Verifying your laptop](#verifying-your-laptop), it takes five minutes.
 
 `8C58` is the reference machine: Core Ultra 9 185H + RTX 4070, checked byte for byte against OMEN Gaming Hub
-1101.2608, which is where the mode bytes, the fan curve and the GPU payloads in `src/Platform.cs` come from.
+1101.2608, which is where the mode bytes, the fan curve and the GPU payloads in `src/hardware/Platform.cs` come from.
 
 ### OMEN Transcend
 
@@ -119,9 +119,9 @@ This takes about five minutes and it is the most useful thing you can contribute
 6. **Lighting.** If your keyboard lights, check that the zones in the app match the zones on the keyboard,
    and that Static, Breathe, Cycle and Wave all do something.
 7. **Driver (optional, but the most useful single thing on a new board).** Settings → Driver → Install. Then run
-   `tools\drivertest.cmd`. It says whether the CPU's own registers answer on your chip, and whether your
+   `tools\test\drivertest.cmd`. It says whether the CPU's own registers answer on your chip, and whether your
    embedded controller is laid out the way the map expects, the line to look for is `ec fan rpm` beside
-   `mailbox 0x2D`, which should agree within a few percent. Attach `tools\drivertest.txt` too. Nothing is
+   `mailbox 0x2D`, which should agree within a few percent. Attach `tools\test\drivertest.txt` too. Nothing is
    written to your EC either way; the check is read-only.
 8. **Exit.** Close Ohman and confirm the fans return to the firmware's own behaviour within two minutes and
    nothing is stuck.
@@ -129,11 +129,11 @@ This takes about five minutes and it is the most useful thing you can contribute
 Then run:
 
 ```
-tools\support-info.cmd
+tools\support\support-info.cmd
 ```
 
 and open a [Verify my laptop](https://github.com/P4R1H/Ohman/issues/new?template=verify-laptop.yml) issue
-with `tools\support-info.txt` attached and a line per step above. The file contains the model, board id, BIOS
+with `tools\support\support-info.txt` attached and a line per step above. The file contains the model, board id, BIOS
 version, the firmware's system-design bytes, the fan table and the OMEN key event id. No personal data, no
 serial numbers.
 
@@ -166,7 +166,7 @@ other model.
 
 ## Adding a laptop in code
 
-A laptop is one entry in `Platforms.Known` in [`src/Platform.cs`](../src/Platform.cs):
+A laptop is one entry in `Platforms.Known` in [`src/hardware/Platform.cs`](../src/hardware/Platform.cs):
 
 ```csharp
 new PlatformProfile {

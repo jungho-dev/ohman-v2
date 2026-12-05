@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux: keyboard drawing. One control renders both the small glyph on the Home page and the Keyboard page's map:
-// flat coloured keys, nothing more. The layouts it draws are shared and live in src\Keyboard.cs.
-// The Avalonia port of src\KeyboardView.cs, kept member for member so a change there can be carried over from a diff.
+// flat coloured keys, nothing more. The layouts it draws are shared and live in src\lighting\Keyboard.cs.
+// The Avalonia port of src\ui\KeyboardView.cs, kept member for member so a change there can be carried over from a diff.
 //
 // Differences from the WPF original
 //  - FrameworkElement is Control; OnRender is Render; ActualWidth is Bounds.Width; the Mouse* overrides are the

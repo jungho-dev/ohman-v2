@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux: the look: the palette, the fonts that ship inside the binary, the animation curves, and the one
 // accent colour every control shares. Nothing here knows about the window or the hardware.
-// The Avalonia port of src\Theme.cs, kept member for member so a change there can be carried over from a diff.
+// The Avalonia port of src\ui\Theme.cs, kept member for member so a change there can be carried over from a diff.
 //
 // Differences from the WPF original
 //  - Brushes. Ui.Brush(...) returns an ImmutableSolidColorBrush (Avalonia's frozen brush; it has .Color). The palette

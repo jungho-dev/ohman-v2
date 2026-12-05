@@ -18,7 +18,7 @@
  * transactions, serialized with everything else the kernel does to the EC,
  * and they need neither the ec_sys module nor raw port access, so they work
  * under kernel lockdown. Which registers Ohman may write is decided in user
- * space (EcMap in src/Ec.cs, enforced again by ohman-helper); a few boards'
+ * space (EcMap in src/hardware/Ec.cs, enforced again by ohman-helper); a few boards'
  * mailbox refuses fan levels and the EC is the only way to their fans.
  *
  * Interface: /dev/ohman-wmi, root only (mode 0600, and CAP_SYS_RAWIO on

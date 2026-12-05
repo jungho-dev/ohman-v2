@@ -1,7 +1,7 @@
 # OMEN 16 (8D3F): OGH parity, command line and tuning
 
 - This page covers the fork additions on branch `omen16-ogh-parity`: the command line, the OGH tuning keys and the recommended gaming settings.
-- Every key, bound and default below comes from `src/Engine.cs` (`ApplyKey`, `CheckKey`, `CheckExtra`, `KeyInfo`), `src/Platform.cs` (`OghLimits`) and the live `ohmanctl keys` output of a running 8D3F.
+- Every key, bound and default below comes from `src/core/Engine.cs` (`ApplyKey`, `CheckKey`, `CheckExtra`, `KeyInfo`), `src/hardware/Platform.cs` (`OghLimits`) and the live `ohmanctl keys` output of a running 8D3F.
 - `ohmanctl keys` on your machine is the authority: bounds follow the board and the driver.
 
 ---
@@ -11,7 +11,7 @@
 ### Entry points
 
 1. **Clients**
-    - `tools\ohmanctl.exe`: built by `build.cmd` from `tools\ohmanctl.cs`.
+    - `tools\ohmanctl.exe`: built by `.cmd\build.cmd` from `tools\ohmanctl\ohmanctl.cs`.
     - `Ohman.exe --cmd <request>`: the same request, sent by the app executable.
     - Both talk to the running Ohman over the named pipe `Ohman_Cmd` (`Ohman_Demo_Cmd` with `--demo`, the simulated instance). Nothing starts Ohman; a stopped Ohman answers exit code 2.
 2. **Who may connect**
@@ -99,8 +99,8 @@ CpuPl1=250: rejected: 250 W is outside 35..90 W
 | Key | Type | Range | Default | Effect and route |
 |---|---|---|---|---|
 | `Mode` | word | `eco\|balanced\|performance\|unleash` | `balanced` | Mode byte by BIOS `0x1A`; `unleash` is Performance with the Unleash flag (byte `0x04`) |
-| `PerfUnleash` | bool | `true\|false` | `False` | Unleash flag for Performance; on lifts its power gain to +30 W. **8D3F** |
-| `TdpOffset` | int W | `0..30` (15 outside Unleash) | per mode | Power gain over the 45 W base: BIOS `0x29` concurrent CPU+GPU budget. The live budget reads `TdpBudget` |
+| `PerfUnleash` | bool | `true\|false` | `False` | Unleash flag for Performance; on lifts Performance's power gain to +30 W. **8D3F** |
+| `TdpOffset` | int W | `0..30` | per mode | Power gain over the 45 W base: BIOS `0x29` concurrent CPU+GPU budget. The live budget reads `TdpBudget` |
 | `Fan` | word | `auto\|manual\|curve\|max` | `auto` | Fan mode. `max` is refused on 8D3F, see below |
 | `FanLevels` | `L1,L2` | `0..57` each | per mode | Manual levels, BIOS `0x2E`; level = rpm / 100 |
 | `SystemFanPct` | int % | `-1` (unset) or `0..100` | `-1` | OGH's percent: level = round(29 + N x 28 / 100) on both fans, manual mode |
@@ -135,7 +135,7 @@ CpuPl1=250: rejected: 250 W is outside 35..90 W
 1. **State keys** (`status`, `get`, `keys`; `set` rejects them as unknown)
     - `Board`: DMI board id (`8D3F`).
     - `TdpBudget`: concurrent CPU+GPU budget in W now (base 45 plus the power gain).
-    - `MaxOffset`: the largest `TdpOffset` now (30 with Unleash, 15 otherwise).
+    - `MaxOffset`: the largest `TdpOffset` now (30 in every mode).
     - `ClipPl1`: PL1 in W while the surface or battery rule clips it, `0` when neither does.
     - `Game`: the running game's exe name, or `none`.
     - `WinGameMode`: Windows Game Mode, `on`, `off`, `on (default)` (never set, Windows has it on) or `unknown`.

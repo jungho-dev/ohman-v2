@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         Ohman already runs on every OMEN and Victus; this is for making it *exact* on yours.
-        Run `tools\support-info.cmd` first (press the OMEN key when it asks). No personal data goes in that file.
+        Run `tools\support\support-info.cmd` first (press the OMEN key when it asks). No personal data goes in that file.
   - type: input
     id: model
     attributes:
@@ -38,14 +38,14 @@ body:
   - type: textarea
     id: supportinfo
     attributes:
-      label: tools\support-info.txt
+      label: tools\support\support-info.txt
       render: text
     validations:
       required: true
   - type: textarea
     id: drivertest
     attributes:
-      label: tools\drivertest.txt (optional)
+      label: tools\test\drivertest.txt (optional)
       description: >
         Only if you installed the optional driver from Settings. It is read-only, and on a board nobody has
         driven before it answers two questions nothing else can: whether the CPU's own temperature sensor

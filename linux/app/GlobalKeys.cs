@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Ohman, Linux: global hotkeys. The Windows window uses RegisterHotKey and WM_HOTKEY (src\Ui.cs); there is no
+// Ohman, Linux: global hotkeys. The Windows window uses RegisterHotKey and WM_HOTKEY (src\ui\Ui.cs); there is no
 // one call for that here, so this is what works where it works:
 //
 //   X11        XGrabKey on the root window, through a connection of our own. A key another program has already
@@ -12,7 +12,7 @@
 //
 // The OMEN key is not a hotkey: it arrives from the firmware through the core's BiosEvents, on any session.
 //
-// A Hotkey is a Windows virtual key and RegisterHotKey's modifier bits on every system (src\Hotkeys.cs), so this
+// A Hotkey is a Windows virtual key and RegisterHotKey's modifier bits on every system (src\core\Hotkeys.cs), so this
 // file is where those become an X keysym and X modifier masks.
 //
 // One thread owns the connection: it sleeps in poll() on the X socket and on a pipe, and Register / Unregister

@@ -1,0 +1,25 @@
+# .editorconfig
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 2
+tab_width = 2
+insert_final_newline = false
+trim_trailing_whitespace = false
+max_line_length = 140
+
+[*.{cs,xaml,csproj,props,cmd,ps1}]
+charset = unset
+end_of_line = crlf
+indent_size = 4
+tab_width = 4
+
+[linux/{*.sh,packaging/**,driver/**,test/**,tools/**,app-ui-test/*.sh}]
+end_of_line = lf
+
+[linux/driver/Makefile]
+indent_style = tab

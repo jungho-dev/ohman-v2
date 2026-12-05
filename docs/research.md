@@ -189,7 +189,7 @@ something to build on. `0x20009/0x04` must be called with a 128-byte output buff
 ### 7b. Primax per-key keyboards (OMEN 17 "Cybug" 0461:4E9A, OMEN 16 "Ralph" 0461:4E9B)
 
 Read from OGH 1101.2609.3.0 (`DraxLightingBg` -> `Starmade.NbPerKeyRgbLightingControl` -> `McuSDK2`), confirmed on an
-OMEN 17-ck2013nl, board `8BAD`, Italian keyboard, 2026-09-22 (`tools/check-perkey.ps1`, issue #20). It is the same MCU
+OMEN 17-ck2013nl, board `8BAD`, Italian keyboard, 2026-09-22 (`tools/check/check-perkey.ps1`, issue #20). It is the same MCU
 protocol as the Darfon in 7a; only the interface number, LED count and index map differ. OGH picks it when the BIOS
 keyboard type is 3 and the device is Cybug (board ids 88F7 88FE 8A17-8A1A 8BAD 8BB0) or Ralph (88F4-88F6 88FD 8A13-8A16).
 
@@ -207,7 +207,7 @@ keyboard type is 3 and the device is Cybug (board ids 88F7 88FE 8A17-8A1A 8BAD 8
   (ù on Italian); 146, 147, 148 = Enter. The Italian board is ANSI-shaped: its `<>` key is in the bottom row where the
   map has the right Fn (163).
 - Map: 168 slots (Cybug) / 167 (Ralph) from `PerKey.{Cybug,Ralph}KBKeysGlobalData.json`, slots OGH zeroes from
-  `SetNullBytes`. Ohman's copy, key by key in reading order, is in `src/McuKeyboard.cs`.
+  `SetNullBytes`. Ohman's copy, key by key in reading order, is in `src/lighting/McuKeyboard.cs`.
 - Never sent: `0x0A` (store to flash, OGH only on "save") and `0x10` (factory restore / firmware update mode).
   `McuKeyboard.Guard` allows only `80 01`, `80 02`, `83 00`, `09 00 {0|1}` and `05..07` pages 0..2.
 - Arbitration: OGH holds the named mutex `omen_device_vid[0461]_pid[4e9a]_interface_string[mi_02]` per exchange;
@@ -358,7 +358,7 @@ ec fan rpm:  3242 / 3227   mailbox 0x2D: 3200 / 3200
 ec temps:    CPU 62 C      die 62 C
 ```
 
-Agreement within 1.3 % on the tachometers and exact on the temperature. `tools\drivertest.cmd` prints those
+Agreement within 1.3 % on the tachometers and exact on the temperature. `tools\test\drivertest.cmd` prints those
 lines, which is why a contributed `drivertest.txt` is now the evidence a board needs.
 
 The one hard exclusion left is the 2025 OMEN MAX (`8D41`, `8D42`, `8D87`, `8D88`): OmenCore issue #60 reports
@@ -441,7 +441,7 @@ can actually answer the question.
 So the read half of the driver is evidence-backed everywhere and the write half is not, on the one board it was
 written for. The registers themselves are not the unknown; which of them is live on a given chassis is.
 
-**Which pair is live, measured (2026-09-18, 8C58).** `tools\drivertest.cmd` now writes each candidate pair and
+**Which pair is live, measured (2026-09-18, 8C58).** `tools\test\drivertest.cmd` now writes each candidate pair and
 watches the tachometer, because reading cannot tell them apart:
 
 ```

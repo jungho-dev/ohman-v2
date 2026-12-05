@@ -1,5 +1,5 @@
 <!--
-  Ohman, Linux: the main window's layout. The Avalonia port of src\Ui.xaml, element for element: same names, same
+  Ohman, Linux: the main window's layout. The Avalonia port of src\ui\Ui.xaml, element for element: same names, same
   structure, same numbers, so a change there can be carried over from its diff. Loaded by Ui.cs (LoadXaml).
 
   Differences from the WPF original

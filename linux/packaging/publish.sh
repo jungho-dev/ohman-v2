@@ -16,7 +16,7 @@
 # --single-file makes each program one file with its own copy of the runtime inside (about 35 MB apiece,
 # a 93 MB download). The window then still has the two native libraries Avalonia draws with beside it
 # (libSkiaSharp, libHarfBuzzSharp), which is cheaper than unpacking them at every start.
-# The version is the one in src/Meta.cs, like everything else Ohman builds.
+# The version is the one in src/core/Meta.cs, like everything else Ohman builds.
 
 set -euo pipefail
 
@@ -49,8 +49,8 @@ if [ -z "$DOTNET" ]; then
 fi
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
-VERSION=$(sed -n 's/.*Version = "\([0-9][0-9.]*\)".*/\1/p' "$REPO/src/Meta.cs" | head -n 1)
-[ -n "$VERSION" ] || { echo "publish.sh: no version found in src/Meta.cs" >&2; exit 1; }
+VERSION=$(sed -n 's/.*Version = "\([0-9][0-9.]*\)".*/\1/p' "$REPO/src/core/Meta.cs" | head -n 1)
+[ -n "$VERSION" ] || { echo "publish.sh: no version found in src/core/Meta.cs" >&2; exit 1; }
 
 NAME=ohman-$VERSION-$RID
 TARBALL=$OUT/$NAME.tar.gz
@@ -141,9 +141,9 @@ cp "$LINUX/install.sh" "$LINUX/uninstall.sh" "$STAGE/"
 for f in ohman-helper.service ohman.desktop ohman.png 70-ohman.rules modules-load.conf dkms-sign.sh ohman.sysusers; do
     cp "$HERE/$f" "$STAGE/packaging/"
 done
-cp "$REPO/LICENSE" "$STAGE/LICENSE"
+cp "$REPO/LICENSE.md" "$STAGE/LICENSE"
 # OFL 1.1 asks that the licence travels with the fonts, and the window carries them inside it.
-mkdir -p "$STAGE/fonts"; cp "$REPO/fonts/OFL.txt" "$STAGE/fonts/"
+mkdir -p "$STAGE/fonts"; cp "$REPO/assets/fonts/OFL.txt" "$STAGE/fonts/"
 if [ -f "$REPO/docs/linux.md" ]; then cp "$REPO/docs/linux.md" "$STAGE/docs/"; fi
 printf '%s\n' "$VERSION" >"$STAGE/VERSION"
 

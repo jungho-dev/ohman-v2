@@ -148,8 +148,8 @@ fi
 VERSION=unknown
 if [ -r "$HERE/VERSION" ]; then
     VERSION=$(head -n 1 "$HERE/VERSION")
-elif [ -r "$HERE/../src/Meta.cs" ]; then
-    VERSION=$(sed -n 's/.*Version = "\([0-9][0-9.]*\)".*/\1/p' "$HERE/../src/Meta.cs" | head -n 1)
+elif [ -r "$HERE/../src/core/Meta.cs" ]; then
+    VERSION=$(sed -n 's/.*Version = "\([0-9][0-9.]*\)".*/\1/p' "$HERE/../src/core/Meta.cs" | head -n 1)
 fi
 
 MODULE_VERSION=""
@@ -763,7 +763,7 @@ install_files() {
     install -m 755 "$HERE/uninstall.sh" "$new/uninstall.sh"
     install -m 755 "$HERE/install.sh" "$new/install.sh"
     printf '%s\n' "$VERSION" >"$new/VERSION"
-    for f in "$HERE/LICENSE" "$HERE/../LICENSE"; do
+    for f in "$HERE/LICENSE" "$HERE/../LICENSE.md"; do
         if [ -r "$f" ]; then install -m 644 "$f" "$new/LICENSE"; break; fi
     done
     # However the release was unpacked (a tarball extracted under umask 077 keeps 0600 files): everybody

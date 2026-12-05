@@ -2,7 +2,7 @@
 // Ohman, Linux: the main window (layout in Ui.axaml): a rail on the left with Home, Fans, Keyboard, Benchmark
 // and Settings, one page visible at a time; the window morphs to each page's size. Also the tray icon, hotkeys and the
 // live readouts. Every size and colour here comes from the panel design.
-// The Avalonia port of src\Ui.cs: same class, same methods in the same order, same fields, same comments, so a
+// The Avalonia port of src\ui\Ui.cs: same class, same methods in the same order, same fields, same comments, so a
 // change there can be carried over from its diff.
 //
 // Differences from the WPF original
@@ -26,7 +26,7 @@
 //    order. A left click toggles the panel where the desktop reports one. There are no balloon tips; the benchmark's
 //    were the only ones. The icons are drawn with Avalonia instead of System.Drawing: DrawMark returns a bitmap and
 //    MakeIcon / TempIcon a WindowIcon. The number on the tray icon is IBM Plex Sans SemiBold, not Segoe UI Bold.
-//    WriteIco and Dib32 (the .ico writer build.cmd uses) are not here.
+//    WriteIco and Dib32 (the .ico writer .cmd\build.cmd uses) are not here.
 //  - Global hotkeys are GlobalKeys.cs: XGrabKey on an X11 session, nothing on Wayland (the row says so). The
 //    WM_HOTKEY hook is OnHotkey. The AltGr pass-through (PassAltGr) is gone: X11 does not report AltGr as Ctrl+Alt.
 //    A key event becomes a Hotkey in FromKey here (WPF: KeyNames.FromKey, which takes a WPF key).
@@ -1184,7 +1184,7 @@ namespace Ohman {
         }
 
         // ---------- benchmark ----------
-        // BENCH: everything from here to TrayTip, as in src\Ui.cs.
+        // BENCH: everything from here to TrayTip, as in src\ui\Ui.cs.
         Func<double, double> BenchFit;                 // benchPage.Fit, what the page wants to be for a given work-area height
         void BuildBench() {
             bench = new Bench(E, E.Hw.IsDemo);

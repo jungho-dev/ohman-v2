@@ -7,7 +7,7 @@ How a run is measured, what the numbers mean, and what Ohman keeps.
 1. **Start.** Ctrl+Alt+R in the game, or Start on the Benchmark page.
 2. **Finding the game.** The game is the program that owns the window in front and draws at least 10 frames a
    second for 3 seconds running. Launchers, browsers, overlays, recorders and Windows itself are skipped
-   (the list is `Games.Deny` in [src/Bench.cs](../src/Bench.cs)). Ohman waits up to 10 minutes.
+   (the list is `Games.Deny` in [src/bench/Bench.cs](../src/bench/Bench.cs)). Ohman waits up to 10 minutes.
 3. **Warm-up.** Auto by default: at least 60 s, then until the CPU temperature moves less than 1° a minute, and
    never more than 5 minutes. Or a fixed 2:00, or none. Only time with the game in front counts.
 4. **Countdown.** 4 seconds. The overlay leaves 2 seconds before measuring starts.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ohman: why can the window not reach ohman-helper? (#156, #158)
-#   curl -fsSL https://raw.githubusercontent.com/P4R1H/ohman/main/linux/tools/check-helper.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/jungho-dev/ohman-v2/main/linux/tools/check-helper.sh | bash
 # What it does to the machine: nothing. It only reads: the service, its log, the group, the socket, SELinux, and
 # Ohman's own install check. It writes ~/ohman-helper-check.txt with your user name, host name and home folder
 # replaced. The parts that need root use "sudo -n": they run only if sudo needs no password right now (run

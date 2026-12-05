@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: the names of keys a hotkey can be written with. src\win\KeyNames.cs is the same class for
-// Windows. A Hotkey is stored as a Windows virtual key on every platform (src\Hotkeys.cs) so one settings file
+// Windows. A Hotkey is stored as a Windows virtual key on every platform (src\core\Hotkeys.cs) so one settings file
 // reads the same everywhere; letters, digits, function keys and the common named keys are handled there, and
 // only the rest reach this class.
 using System;

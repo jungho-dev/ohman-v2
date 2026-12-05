@@ -1,12 +1,12 @@
 #!/bin/bash
 # parity.sh: prove that the Windows build and the Linux build drive the hardware the same way.
 #
-# Both run the scripted scenario (src/Scenario.cs): one engine, a fixed script, simulated hardware, every
-# hardware call written down. Windows: preview\Ohman.exe --demo --scenario FILE. Linux: ohman-probe --scenario
+# Both run the scripted scenario (src/core/Scenario.cs): one engine, a fixed script, simulated hardware, every
+# hardware call written down. Windows: .preview\Ohman.exe --demo --scenario FILE. Linux: ohman-probe --scenario
 # FILE, in WSL. The two transcripts must be byte for byte the same; any difference is printed and the script
 # fails. Run from Git Bash on Windows, after building both:
 #
-#     cmd /c ".\build.cmd preview"
+#     cmd /c ".\.cmd\build.cmd preview"
 #     wsl -d Ubuntu -- bash -c 'cd linux/probe && ~/.dotnet/dotnet build'
 #     bash linux/test/parity.sh
 #
@@ -32,15 +32,15 @@ win="$(cd "$REPO" && pwd -W)"
 drive="$(printf '%s' "${win:0:1}" | tr 'A-Z' 'a-z')"
 WSLREPO="/mnt/$drive${win:2}"
 
-EXE="$REPO/preview/Ohman.exe"
-[ -x "$EXE" ] || { echo "FAIL: preview/Ohman.exe is not built (cmd /c \".\\build.cmd preview\")"; exit 1; }
+EXE="$REPO/.preview/Ohman.exe"
+[ -x "$EXE" ] || { echo "FAIL: .preview/Ohman.exe is not built (cmd /c \".\\.cmd\\build.cmd preview\")"; exit 1; }
 
 if [ $build -eq 1 ]; then
   wsl.exe -d "$DISTRO" -- bash -c "export DOTNET_ROOT=\$(dirname $DOTNET); cd \"$WSLREPO/linux/probe\" && $DOTNET build -nologo -v q 2>&1 | grep -E ' error |rror MSB' | sort -u | head -20"
 fi
 
 # Windows. A file, not the console: a GUI-subsystem exe has no console to print to, and a code page would
-# get between the two texts if it had. The exe is copied aside so its log lands beside the copy, not in preview\.
+# get between the two texts if it had. The exe is copied aside so its log lands beside the copy, not in .preview\.
 cp "$EXE" "$OUT/Ohman.exe" || exit 2
 ( cd "$OUT" && ./Ohman.exe --demo --scenario "$(cd "$OUT" && pwd -W)\\windows.txt" )
 rc=$?

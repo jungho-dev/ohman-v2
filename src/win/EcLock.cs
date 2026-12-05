@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: the lock every tool that talks to the embedded controller is expected to hold while it
-// does. src\linux\EcLock.cs is the same class for Linux. Who takes it and when is shared: src\Ec.cs.
+// does. src\linux\EcLock.cs is the same class for Linux. Who takes it and when is shared: src\hardware\Ec.cs.
 using System;
 using System.Security.AccessControl;
 using System.Security.Principal;

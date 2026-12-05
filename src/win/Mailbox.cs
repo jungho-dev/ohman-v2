@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: how a mailbox call reaches the firmware here, through the WMI class root\wmi:hpqBIntM.
 // src\linux\Mailbox.cs is the same class for Linux. Everything above this (opcodes, payloads, what a reply
-// means) is shared and lives in src\Hardware.cs; nothing in here knows what a command is for.
+// means) is shared and lives in src\hardware\Hardware.cs; nothing in here knows what a command is for.
 using System;
 using System.Globalization;
 using System.Management;

@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: what the machine says it is (SMBIOS, as the kernel publishes it under /sys/class/dmi/id).
 // src\win\Dmi.cs is the same class for Windows. What those answers mean for a profile is shared and lives in
-// src\Platform.cs. These files are world-readable, so none of this needs root.
+// src\hardware\Platform.cs. These files are world-readable, so none of this needs root.
 using System;
 using System.IO;
 
