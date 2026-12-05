@@ -8,7 +8,7 @@ body:
       value: |
         Thank you, this is the most useful thing anyone can contribute.
         The checklist is in [docs/laptops.md](https://github.com/P4R1H/Ohman/blob/main/docs/laptops.md#verifying-your-laptop).
-        Run `tools\support-info.cmd` first; it writes `tools\support-info.txt` with no personal data in it.
+        Run `tools\support\support-info.cmd` first; it writes `tools\support\support-info.txt` with no personal data in it.
   - type: input
     id: model
     attributes:
@@ -58,7 +58,7 @@ body:
   - type: textarea
     id: supportinfo
     attributes:
-      label: tools\support-info.txt
+      label: tools\support\support-info.txt
       description: Paste the contents, or drag the file into this box.
       render: text
     validations:
@@ -66,9 +66,9 @@ body:
   - type: textarea
     id: drivertest
     attributes:
-      label: tools\drivertest.txt (optional, but it is the most useful thing on a new board)
+      label: tools\test\drivertest.txt (optional, but it is the most useful thing on a new board)
       description: >
-        Install the driver from Settings, then run tools\drivertest.cmd. It is read-only. This is what tells us
+        Install the driver from Settings, then run tools\test\drivertest.cmd. It is read-only. This is what tells us
         whether the CPU's own temperature sensor answers on your chip, and whether your embedded controller is
         laid out the way we think it is, which decides whether boards like yours can ever have their fans
         driven when the firmware refuses.

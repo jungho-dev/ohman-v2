@@ -2,13 +2,13 @@
 
 ## Adding a laptop
 
-1. Open a **New laptop support** issue (the template asks for `tools\support-info.cmd` output and,
+1. Open a **New laptop support** issue (the template asks for `tools\support\support-info.cmd` output and,
    ideally, OMEN Gaming Hub's background log with every mode clicked once).
-2. The issue's evidence becomes one `PlatformProfile` entry in `src/Platform.cs`, in a PR whose body
+2. The issue's evidence becomes one `PlatformProfile` entry in `src/hardware/Platform.cs`, in a PR whose body
    lists the proving log line for every byte. Anyone can raise that PR; nothing in it is guesswork.
 3. The PR is merged only after the checklist in it has been run on the real machine by the issue author.
 
-Everything model-specific lives in `src/Platform.cs`: verified profiles, the board families generic mode uses,
+Everything model-specific lives in `src/hardware/Platform.cs`: verified profiles, the board families generic mode uses,
 and the firmware probes. Please don't special-case a model anywhere else.
 
 Two fields there are about the optional driver rather than the firmware, and both are applied whichever way a
@@ -19,7 +19,7 @@ profile was built:
   "this board needs a driver" note on the Home page, so it wants an issue number in a comment beside it.
 - `Ec` is the embedded-controller register map. Being given one earns a board nothing on its own: nothing is
   written until `EmbeddedController.Verify` has recognised the registers on the machine itself. That check is
-  what `tools\drivertest.cmd` prints, so a contributed `drivertest.txt` is the evidence for it.
+  what `tools\test\drivertest.cmd` prints, so a contributed `drivertest.txt` is the evidence for it.
 
 ## Windows and Linux: one core
 
@@ -27,7 +27,7 @@ The engine, the profiles, the firmware commands, the lighting protocols and the 
 copy of the code, compiled for both systems. Only the thin layer that reaches the hardware, and the window,
 differ.
 
-- `src\*.cs` listed in `linux\Core.props` is **shared**. Windows builds it with `build.cmd`, Linux with
+- `src\**\*.cs` listed in `linux\Core.props` is **shared**. Windows builds it with `.cmd\build.cmd`, Linux with
   `dotnet build`. Keep it C# 5, and keep WPF, WinForms, WMI (`System.Management`), the registry and P/Invoke
   out of it.
 - `src\win\` is Windows only and `src\linux\` is Linux only. A class that exists in one exists in the other
@@ -37,10 +37,10 @@ differ.
   code needs something from the operating system, it goes through one of these, or a new pair.
 - Whether a feature exists on a system is asked of `Host` (`Host.HasVendorApp`, `Host.CanInstallDriver`,
   `Host.HasRefreshRate`, ...), never decided with `#if` or by sniffing the platform.
-- A fix to the engine or a new board in `src\Platform.cs` is made once and reaches both.
+- A fix to the engine or a new board in `src\hardware\Platform.cs` is made once and reaches both.
 
-**Two windows, kept as mirrors.** The WPF window (`src\Ui.cs`, `Ui.xaml`, `BenchUi.cs`, `Controls.cs`,
-`Curve.cs`, `KeyboardView.cs`, `Theme.cs`, `Program.cs`) is Windows only. The Linux window is `linux\app\`
+**Two windows, kept as mirrors.** The WPF window (`src\ui\Ui.cs`, `Ui.xaml`, `BenchUi.cs`, `Controls.cs`,
+`Curve.cs`, `KeyboardView.cs`, `Theme.cs`, `src\Program.cs`) is Windows only. The Linux window is `linux\app\`
 (Avalonia): the same files with the same class names, the same methods in the same order and the same
 comments, each with a header listing its differences from the WPF original. A change to one window is ported
 to the other by reading its diff and applying it to the file of the same name. No logic belongs in either
@@ -49,12 +49,12 @@ window that the other would need too: that goes in the shared core.
 After touching a shared file, build both and run the checks:
 
 ```
-build.cmd preview
+.cmd\build.cmd preview
 wsl -d Ubuntu -- bash -c "cd linux/probe && ~/.dotnet/dotnet build"
 bash linux/test/parity.sh
 ```
 
-`linux\test\parity.sh` runs one scripted scenario (`src\Scenario.cs`: every mode, max fan, manual levels, a
+`linux\test\parity.sh` runs one scripted scenario (`src\core\Scenario.cs`: every mode, max fan, manual levels, a
 curve climb, the thermal guard, lighting, the benchmark's statistics) on simulated hardware on both systems
 and compares every hardware call the engine made. The two transcripts must be identical. A change that is
 meant to alter what the engine sends changes both transcripts the same way; one that changes only one of them
@@ -70,7 +70,7 @@ Other Linux checks, none of which need a laptop: `ohman-probe selftest`, `ohman-
 `ohman-probe helper-test` against `ohman-helper --demo` (the whole socket path on simulated hardware), and
 `linux\app-ui-test\run.sh` (the real window driven without a screen: every page clicked through).
 `ohman --demo --page fans --screenshot out.png` renders a page to a picture the same way
-`preview\Ohman.exe --demo --page fans --screenshot out.png` does, at the same size, so the two windows can be
+`.preview\Ohman.exe --demo --page fans --screenshot out.png` does, at the same size, so the two windows can be
 laid side by side.
 
 On Linux the firmware is reached through `linux\driver\ohman-wmi.c`, a small kernel module that passes
@@ -80,17 +80,17 @@ the window talks to. Neither knows what a command means; that stays in the share
 
 ## Code
 
-- C# 5 only: the project builds with the compiler that ships inside Windows (`build.cmd`), no SDK.
+- C# 5 only: the project builds with the compiler that ships inside Windows (`.cmd\build.cmd`), no SDK.
 - Every firmware write must be backed by a primary source (OGH's own log or code) and, for anything
   touching fans, a measurement on the device. `docs/research.md` documents the interface.
 - Keep the UI free of prose; short labels with a subscript for context.
 
-To see what generic mode would build for a board without running on it: `preview\Ohman.exe --demo --board 8A25`
-and read `preview\ohman.log`.
+To see what generic mode would build for a board without running on it: `.preview\Ohman.exe --demo --board 8A25`
+and read `.preview\ohman.log`.
 
 ## Reporting a problem
 
 Use the **Bug report** template and attach `ohman.log` (no personal data in it). If fans or temperatures
 did anything surprising, say when: the log shows whether the thermal guard engaged. If you have the driver
-installed, add `tools\drivertest.cmd` output, a temperature that looks wrong is usually answered by the one
+installed, add `tools\test\drivertest.cmd` output, a temperature that looks wrong is usually answered by the one
 line in it that compares the CPU's own sensor against the one Windows exposes.

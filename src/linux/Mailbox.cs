@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: how a mailbox call reaches the firmware here. src\win\Mailbox.cs is the same class for
-// Windows. Everything above this (opcodes, payloads, what a reply means) is shared and lives in src\Hardware.cs.
+// Windows. Everything above this (opcodes, payloads, what a reply means) is shared and lives in src\hardware\Hardware.cs.
 //
 // The firmware is behind /dev/ohman-wmi, the passthrough module in linux\driver\ohman-wmi.c. The stock hp-wmi
 // driver has no raw interface in any kernel version, and acpi_call cuts replies off below what the 1024 and

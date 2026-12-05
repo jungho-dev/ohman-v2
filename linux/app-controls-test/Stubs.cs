@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux: the few shared types the controls touch, cut down, for building the harness with -p:Stub=true when
-// the shared core is mid-change and does not compile. The real ones are in src\Lighting.cs, src\Keyboard.cs,
-// src\Hardware.cs and src\Choice.cs; the normal build uses those and never sees this file.
+// the shared core is mid-change and does not compile. The real ones are in src\lighting\Lighting.cs, src\lighting\Keyboard.cs,
+// src\hardware\Hardware.cs and src\core\Choice.cs; the normal build uses those and never sees this file.
 using System;
 using System.Collections.Generic;
 using System.Globalization;

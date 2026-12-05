@@ -7,7 +7,7 @@
 //   Ohman.exe --demo --board 8A25   simulate another board id (shows the generic profile the engine would build)
 //   Ohman.exe --screenshot f.png [--settings]   render the window to a PNG and exit (UI preview)
 //   Ohman.exe --lamps        list the HID lighting devices this machine has and exit (read-only; support data)
-//   Ohman.exe --driver       what the PawnIO driver, the CPU registers and the EC say on this machine (read-only; tools\drivertest.cmd)
+//   Ohman.exe --driver       what the PawnIO driver, the CPU registers and the EC say on this machine (read-only; tools\test\drivertest.cmd)
 //   Ohman.exe --driver --fantest   the same, and then briefly raise the fans to find which EC register drives them
 //   Ohman.exe --updated      started by the build it replaced: waits for that one to let go, then cleans it up
 //   Ohman.exe [--demo] --cmd status|get K|set K=V...|mode M|fan ...|apply|readback   talk to the running instance (as tools\ohmanctl.exe)
@@ -22,13 +22,13 @@ using System.Windows;
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8", FrameworkDisplayName = ".NET Framework 4.8")]
 
 // The title is what the UAC prompt and Task Manager show, so it is the app name rather than the file name.
-// The shared publisher and version strings are in src\Meta.cs.
+// The shared publisher and version strings are in src\core\Meta.cs.
 [assembly: System.Reflection.AssemblyTitle("Ohman")]
 [assembly: System.Reflection.AssemblyDescription("Fan, thermal and keyboard lighting control for HP OMEN and Victus laptops.")]
 
 namespace Ohman {
     public static partial class Program {
-        // The app's name and version are shared with every platform and live in src\App.cs.
+        // The app's name and version are shared with every platform and live in src\core\App.cs.
         public static EventWaitHandle ShowEvent, ExitEvent;   // named events: another instance can ask us to show or exit
         public static bool JustUpdated;                       // --updated: this build was started by the one it replaced
         public static bool FlashTest;                         // --flash: show the key OSD at start (preview/screenshot aid)
@@ -199,7 +199,7 @@ namespace Ohman {
         static int WriteSupport(string[] args) { return WriteReport(args, "support-info.txt", Support.Report, "the firmware was not asked anything"); }
         static int WriteDriverReport(string[] args) { return WriteReport(args, "driver-check.txt", Support.DriverReport, "the driver and the firmware were not asked anything"); }
 
-        /// <summary>--scenario [file]: the scripted run on simulated hardware (src\Scenario.cs), every hardware call
+        /// <summary>--scenario [file]: the scripted run on simulated hardware (src\core\Scenario.cs), every hardware call
         /// the engine makes written down. ohman-probe --scenario prints the same text on Linux, and
         /// linux\test\parity.sh compares the two. With a file name it is written there (UTF-8, no console).</summary>
         static int WriteScenario(string[] args) {

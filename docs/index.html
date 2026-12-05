@@ -460,10 +460,10 @@ footer p{margin:0 0 8px}
       <h3>If something is wrong on your model</h3>
       <ol>
         <li><b>Settings &rarr; Report Issue.</b> Collects your model, board id, BIOS, system-design data and fan table, copies it, and opens a prefilled issue. No personal data.
-          <br>If Ohman will not start, <code>tools\support-info.cmd</code> writes the same thing to a file.
-          <br>If the driver is the part that is wrong, <code>tools\drivertest.cmd</code> says why in one page.</li>
+          <br>If Ohman will not start, <code>tools\support\support-info.cmd</code> writes the same thing to a file.
+          <br>If the driver is the part that is wrong, <code>tools\test\drivertest.cmd</code> says why in one page.</li>
         <li>Paste it in, and say what OGH does differently on your model. OGH's own log helps most, from a session where you clicked every mode: <code class="path">%LOCALAPPDATA%\Packages\AD2F1837.OMENCommandCenter_v10z8vjag6ke6\LocalCache\Local\HPOMEN\</code></li>
-        <li>A laptop is one entry in <a href="https://github.com/P4R1H/Ohman/blob/main/src/Platform.cs">src/Platform.cs</a>. Nothing else in the app is model-specific.</li>
+        <li>A laptop is one entry in <a href="https://github.com/jungho-dev/ohman-v2/blob/main/src/hardware/Platform.cs">src/hardware/Platform.cs</a>. Nothing else in the app is model-specific.</li>
       </ol>
     </section>
 

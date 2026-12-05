@@ -343,7 +343,7 @@ namespace Ohman {
                     sb.Append(e.Ec.ProbeFanWrite(e.P.Curve.Fallback, e.P.Curve.Ceiling, out pair));
                     e.EcPairFound = pair;
                 } else if (e.EcVerified && e.EcFanRouteWanted) {
-                    sb.AppendLine("  Run tools\\drivertest.cmd and answer yes to the fan test to find which register actually drives them.");
+                    sb.AppendLine("  Run tools\\test\\drivertest.cmd and answer yes to the fan test to find which register actually drives them.");
                 }
             }
         }

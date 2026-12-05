@@ -10,7 +10,7 @@
 // hardware through this process: a mailbox call (/dev/ohman-wmi), an EC byte (the same module), an MSR
 // (/dev/cpu/0/msr), the OMEN key (the stock driver's input device). That is all it does. It holds no policy
 // and no engine; what it will not do is fixed by two lists it shares with the core: the EC registers a map
-// names as writable (EcMap, src/Ec.cs) and the MSRs the core reads, with the one it writes (Msr,
+// names as writable (EcMap, src/hardware/Ec.cs) and the MSRs the core reads, with the one it writes (Msr,
 // src/linux/Msr.cs). The wire format is in src/linux/Helper.cs.
 //
 // Who may connect: the socket is root:ohman 0660, and each connection's peer is checked again (SO_PEERCRED):
@@ -88,7 +88,7 @@ namespace Ohman {
     }
 
     /// <summary>The core's simulated laptop, answered at the level the socket speaks: raw mailbox calls, EC
-    /// registers, MSRs. The mailbox half is Bios (src/Hardware.cs) read backwards onto DemoHardware, so a client
+    /// registers, MSRs. The mailbox half is Bios (src/hardware/Hardware.cs) read backwards onto DemoHardware, so a client
     /// on the far side of the socket sees the same machine the preview build simulates in process.</summary>
     sealed class DemoBackend : IBackend {
         readonly DemoHardware hw = new DemoHardware();
@@ -247,7 +247,7 @@ namespace Ohman {
 
             // The registers any map allows writing, as one table; nothing outside it is ever written. And on a
             // board where the maps do not apply at all, nothing is: the 2025 OMEN MAX keeps other things at these
-            // addresses, and writing them corrupts its controller (Families.EcCandidate, src/Platform.cs). The
+            // addresses, and writing them corrupts its controller (Families.EcCandidate, src/hardware/Platform.cs). The
             // engine never asks there, but this process does not take the engine's word for anything.
             ecWritable = new bool[256];
             foreach (EcMap map in EcMap.Known())

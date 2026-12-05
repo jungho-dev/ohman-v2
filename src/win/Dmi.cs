@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: what the machine says it is (SMBIOS, read through WMI). src\linux\Dmi.cs is the same
-// class for Linux. What those answers mean for a profile is shared and lives in src\Platform.cs.
+// class for Linux. What those answers mean for a profile is shared and lives in src\hardware\Platform.cs.
 using System;
 using System.Collections.Generic;
 using System.Management;

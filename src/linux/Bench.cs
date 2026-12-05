@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: what the benchmark asks of Linux. src\win\Bench.cs holds the same classes for Windows
 // (FrameCapture, Games' other half, Machine, Cues). The run itself, the numbers and the stored runs are shared:
-// src\Bench.cs. Frames come from MangoHud (src\linux\MangoHud.cs says how, and from what in its source).
+// src\bench\Bench.cs. Frames come from MangoHud (src\linux\MangoHud.cs says how, and from what in its source).
 //
 // Which game: on Windows it is the process that owns the window in front. Here a game can only be measured if
 // MangoHud is loaded in it, so the game is the process with MangoHud that is drawing, and the window in front
@@ -56,7 +56,7 @@ namespace Ohman {
 
     // ================================================================== which game ================================
     /// <summary>Finding the game, the half that asks Linux: the window in front (X11), the process behind it and
-    /// the screen it is on. The deny list and the names are shared (src\Bench.cs).</summary>
+    /// the screen it is on. The deny list and the names are shared (src\bench\Bench.cs).</summary>
     public static partial class Games {
         // Programs that hold MangoHud or a window in front and are never the game: compositors, Wine's and Steam's
         // own helpers, players and recorders. Lower case, the way the shared list is.
@@ -376,7 +376,7 @@ namespace Ohman {
     }
 
     // ================================================================== sound =====================================
-    /// <summary>Two short tones (Tones, in src\Bench.cs): one when measuring starts, one when it is done. The pill
+    /// <summary>Two short tones (Tones, in src\bench\Bench.cs): one when measuring starts, one when it is done. The pill
     /// cannot be seen over every game; a sound can. Played by whichever of PipeWire's, PulseAudio's or ALSA's
     /// player is installed, from a file written once; silent when none is.</summary>
     static class Cues {

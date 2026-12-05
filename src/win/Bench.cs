@@ -3,7 +3,7 @@
 // fetched on first use and checked before every start; Ohman only reads what it prints. Beside it: the window in
 // front and the process behind it, the screen it is on, what the run was made on, and the two sounds.
 // src\linux\Bench.cs holds the same classes for Linux (FrameCapture, Games' other half, Machine, Cues), where the
-// frames come from MangoHud instead. The run itself, the numbers and the stored runs are shared: src\Bench.cs.
+// frames come from MangoHud instead. The run itself, the numbers and the stored runs are shared: src\bench\Bench.cs.
 //
 // Frame time is MsBetweenPresents, dropped frames included, which is CapFrameX's default.
 using System;
@@ -306,7 +306,7 @@ namespace Ohman {
 
     // ================================================================== which game ================================
     /// <summary>Finding the game, the half that asks Windows: the window in front, the process behind it and the
-    /// screen it is on. The deny list and the names are shared (src\Bench.cs).</summary>
+    /// screen it is on. The deny list and the names are shared (src\bench\Bench.cs).</summary>
     public static partial class Games {
         /// <summary>Programs that are never the game on this system alone. Windows has none beyond the shared list.</summary>
         static bool NotAGame(string stem) { return false; }
@@ -460,7 +460,7 @@ namespace Ohman {
     }
 
     // ================================================================== sound =====================================
-    /// <summary>Two short tones (Tones, in src\Bench.cs): one when measuring starts, one when it is done.
+    /// <summary>Two short tones (Tones, in src\bench\Bench.cs): one when measuring starts, one when it is done.
     /// The pill cannot be seen over a game in exclusive fullscreen; a sound can. Played as the app's own audio,
     /// not as a system sound, so the sound scheme cannot mute it.</summary>
     static class Cues {

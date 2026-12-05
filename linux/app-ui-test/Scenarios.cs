@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Ohman, Linux: what the interaction test does, page by page. src\Ui.cs (the WPF window) is the specification:
+// Ohman, Linux: what the interaction test does, page by page. src\ui\Ui.cs (the WPF window) is the specification:
 // where a check says what should happen, that is what the Windows window does.
 using System;
 using System.Collections.Generic;

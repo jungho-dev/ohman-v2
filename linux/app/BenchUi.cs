@@ -3,7 +3,7 @@
 // strip, the FPS beside the runs before it, a chart that flips through every metric, four sensors in a strip, and one
 // action row.
 // Built in code like the rest of the app's controls; every size and colour comes from the design canvas.
-// The Avalonia port of src\BenchUi.cs, kept member for member so a change there can be carried over from a diff.
+// The Avalonia port of src\ui\BenchUi.cs, kept member for member so a change there can be carried over from a diff.
 //
 // Differences from the WPF original
 //  - Types only, unless listed here: FrameworkElement is Control, Brush is IBrush, ActualWidth is Bounds.Width,

@@ -11,7 +11,7 @@
 // frames (status EventFrame, payload u32 id, u32 data), so key events use a connection of their own.
 //
 // The helper forwards hardware access and holds no policy beyond its allow-lists: which EC registers may be
-// written (EcMap, src\Ec.cs) and which MSRs may be read or written (Msr, src\linux\Msr.cs). It has no engine.
+// written (EcMap, src\hardware\Ec.cs) and which MSRs may be read or written (Msr, src\linux\Msr.cs). It has no engine.
 using System;
 using System.Collections.Generic;
 using System.IO;

@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: the names of keys a hotkey can be written with, and a WPF key event as a hotkey.
-// A Hotkey is stored as a Windows virtual key on every platform (src\Hotkeys.cs); src\linux\KeyNames.cs is the
+// A Hotkey is stored as a Windows virtual key on every platform (src\core\Hotkeys.cs); src\linux\KeyNames.cs is the
 // same class for Linux.
 using System;
 using System.Windows.Input;

@@ -1,7 +1,7 @@
 # PawnIO modules
 
 Signed module binaries from https://github.com/namazso/PawnIO.Modules, release 0.2.11 (`IntelMSR.bin` from release 0.2.12), unmodified. They are
-embedded in `Ohman.exe` as resources (see `build.cmd`) and loaded into the PawnIO driver at run time. The
+embedded in `Ohman.exe` as resources (see `.cmd/build.cmd`) and loaded into the PawnIO driver at run time. The
 official PawnIO driver accepts only modules signed by its author, which is why these are the release
 binaries and not a build of our own.
 

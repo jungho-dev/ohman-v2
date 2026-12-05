@@ -16,6 +16,6 @@
   <ItemGroup>
     <Compile Include="Test.cs" />
     <Compile Include="../app/Theme.cs;../app/Controls.cs;../app/Curve.cs;../app/KeyboardView.cs;../app/BenchUi.cs" />
-    <AvaloniaResource Include="../../fonts/*.ttf" Link="fonts/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../../assets/fonts/*.ttf" Link="fonts/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

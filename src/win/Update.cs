@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Windows only: the half of the update path that touches the installed files: download the release's
 // Ohman.exe beside the running one, and on request put it in place of the running one and hand over to it.
-// The other half (asking GitHub, downloading, comparing) is shared: src\Update.cs. src\linux\Update.cs is the
+// The other half (asking GitHub, downloading, comparing) is shared: src\core\Update.cs. src\linux\Update.cs is the
 // same half for Linux.
 using System;
 using System.Diagnostics;

@@ -9,7 +9,7 @@
 
 ## Checks
 
-- [ ] `build.cmd` succeeds
+- [ ] `.cmd\build.cmd` succeeds
 - [ ] Ran the real build on the machine, or this cannot affect the running app
 - [ ] Fan behaviour unchanged, or the change was measured on a device
-- [ ] No model-specific code outside `src/Platform.cs`
+- [ ] No model-specific code outside `src/hardware/Platform.cs`

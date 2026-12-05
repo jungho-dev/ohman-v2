@@ -1,6 +1,6 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: starting with the session. Windows does this with a scheduled task made by the window
-// (src\Ui.cs), because it needs one that starts elevated; here Ohman is an ordinary program and the desktop's
+// (src\ui\Ui.cs), because it needs one that starts elevated; here Ohman is an ordinary program and the desktop's
 // own mechanism is enough: a .desktop file in ~/.config/autostart (the XDG autostart specification, honoured
 // by GNOME, KDE, Xfce, Cinnamon and the rest). The entry starts Ohman hidden, as the Windows task does.
 using System;

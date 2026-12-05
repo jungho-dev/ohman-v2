@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux: the small controls the pages are built from: a letter-spaced label, the two colour strips,
 // the filled segment and the underlined link row, a rail button, and the on-screen flash.
-// The Avalonia port of src\Controls.cs, kept member for member so a change there can be carried over from a diff.
+// The Avalonia port of src\ui\Controls.cs, kept member for member so a change there can be carried over from a diff.
 //
 // Differences from the WPF original
 //  - Types only, unless listed here: FrameworkElement is Control, Brush is IBrush, ActualWidth is Bounds.Width,

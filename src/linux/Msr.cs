@@ -2,7 +2,7 @@
 // Ohman, Linux only: the CPU's model-specific registers through the kernel's msr driver (/dev/cpu/0/msr), and
 // the two lists that say which of them Ohman touches at all. Root only, so this runs inside ohman-helper (and
 // in ohman-probe under sudo); the GUI asks the helper, which checks the same lists again before it reads or
-// writes anything. What the registers mean is shared and lives in src\Cpu.cs.
+// writes anything. What the registers mean is shared and lives in src\hardware\Cpu.cs.
 //
 // Always core 0. The per-core counters Cpu.cs differences against each other (APERF, MPERF) have to come from
 // one core, and reading a fixed core's file is how that is guaranteed here: no thread pinning needed.
@@ -20,7 +20,7 @@ namespace Ohman {
         /// <summary>MSR_PKG_POWER_LIMIT: the one register that is ever written (Cpu.cs, SetPackageLimits).</summary>
         public const uint PackagePowerLimit = 0x610;
 
-        /// <summary>Every register src\Cpu.cs reads: Intel thermal status and target, RAPL units, limit and energy,
+        /// <summary>Every register src\hardware\Cpu.cs reads: Intel thermal status and target, RAPL units, limit and energy,
         /// platform info, MPERF/APERF; AMD's RAPL unit and package energy. Add one there, add it here.</summary>
         static readonly uint[] Readable = {
             0x19C, 0x1A2, 0x1B1, 0x606, 0x610, 0x611, 0xCE, 0xE7, 0xE8,
@@ -72,7 +72,7 @@ namespace Ohman {
         }
 
         // ---------- the one write ----------
-        /// <summary>The bits of MSR_PKG_POWER_LIMIT that IntelCpu.SetPackageLimits (src\Cpu.cs) can change: the two
+        /// <summary>The bits of MSR_PKG_POWER_LIMIT that IntelCpu.SetPackageLimits (src\hardware\Cpu.cs) can change: the two
         /// limits (14:0 and 46:32) and their enable bits (15 and 47). It leaves the clamp bits, the time windows
         /// and the lock bit as the firmware set them, so nothing else may differ in a write.</summary>
         public const ulong LimitWritable = 0x7FFFul | (1ul << 15) | (0x7FFFul << 32) | (1ul << 47);

@@ -163,7 +163,7 @@ namespace Ohman {
         }
 
         // ---------- the modules we carry ----------
-        /// <summary>A signed module from third_party\PawnIO.Modules, embedded by build.cmd.</summary>
+        /// <summary>A signed module from third_party\PawnIO.Modules, embedded by .cmd\build.cmd.</summary>
         public static byte[] Module(string name) {
             using (Stream st = Assembly.GetExecutingAssembly().GetManifestResourceStream("Ohman.pawnio." + name + ".bin")) {
                 if (st == null) throw new InvalidOperationException("embedded module " + name + " missing");

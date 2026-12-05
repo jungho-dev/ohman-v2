@@ -11,7 +11,7 @@
 //                                      saved settings to the laptop), print what the sensors read, hand the fans
 //                                      back and exit. With --demo it drives simulated hardware.
 //   ohman-probe --sensors [N]          N sensor snapshots (default 3), nothing else
-//   ohman-probe --scenario [FILE]      the scripted run (src/Scenario.cs); linux/test/parity.sh compares it with
+//   ohman-probe --scenario [FILE]      the scripted run (src/core/Scenario.cs); linux/test/parity.sh compares it with
 //                                      the Windows build's
 //   ohman-probe call <commandHex> <typeHex> <outSize> [bytes...]
 //                                      one raw mailbox call, e.g. call 20008 28 128 00 00 00 00

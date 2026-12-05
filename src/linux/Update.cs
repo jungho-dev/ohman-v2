@@ -1,7 +1,7 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Ohman, Linux only: the half of the update path that would touch the installed files, which here does not.
 // The binaries are in /opt/ohman and belong to root, with a kernel module and a service beside them that have
-// to match, so a newer release is reported (the shared half, src\Update.cs, asks GitHub) and the installer puts
+// to match, so a newer release is reported (the shared half, src\core\Update.cs, asks GitHub) and the installer puts
 // it in. Host.CanSelfUpdate says so to the UI; these members exist so the engine's calls mean "nothing staged".
 // src\win\Update.cs is the same half for Windows.
 using System;
